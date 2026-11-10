@@ -136,6 +136,15 @@ zernel/
 |   |   |-- telemetry/         # WebSocket client, display formatting
 |   |   `-- zql/               # ZQL parser (nom), executor, schema
 |   `-- Cargo.toml
+|-- zernel-pqcd/               # Post-quantum readiness daemon (pqc-readiness.md)
+|   |-- src/
+|   |   |-- main.rs            # D-Bus service org.dyber.zernel.Pqcd
+|   |   |-- scan/              # What is checked: SSH, TLS, certificates, models
+|   |   |-- fix.rs             # The fixes, each with a way back
+|   |   |-- store.rs           # Scans and the record of changes (SQLite)
+|   |   `-- client.rs          # How zernel-cli and the apps ask it
+|   |-- system/                # systemd unit, D-Bus and polkit files
+|   `-- Cargo.toml
 |-- distro/                    # Layers 1-2
 |   |-- kernel/config/         # ML-optimized kernel .config
 |   |-- sysctl/                # /etc/sysctl.d/99-zernel.conf

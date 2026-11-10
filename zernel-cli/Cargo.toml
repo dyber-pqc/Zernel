@@ -38,6 +38,9 @@ openssl = "0.10.82"
 openssl-sys = "0.9.118"
 foreign-types = "0.3"
 zeroize = "1"
+# zernel pqc scan and fix: the readiness daemon's report types and its
+# D-Bus client.
+zernel-pqcd = { path = "../zernel-pqcd" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

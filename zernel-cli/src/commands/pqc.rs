@@ -7,9 +7,12 @@
 //!
 //! The cryptography is done by the system's OpenSSL, which needs to be
 //! 3.5 or later. This file is only the command line: see `crate::pqc`.
+//!
+//! `scan`, `fixes`, `fix`, `revert` and their relatives are the command
+//! line of the readiness daemon `zernel-pqcd`: see `crate::pqc::readiness`.
 
 use crate::pqc::keys::{self, Kind, Level, PrivateKeys, PublicKeys, Store, LEVELS};
-use crate::pqc::{ossl, seal, sign};
+use crate::pqc::{ossl, readiness, seal, sign};
 use anyhow::{anyhow, bail, Context, Result};
 use clap::Subcommand;
 use std::path::{Path, PathBuf};
@@ -87,6 +90,61 @@ pub enum PqcCommands {
     /// Show the firmware and Secure Boot state of this machine
     #[command(alias = "boot-verify")]
     BootStatus,
+    /// Scan this machine's cryptography for what a quantum computer could break
+    Scan {
+        /// Print the report as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the newest scan without scanning again
+    Report {
+        /// Print the report as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the keys and certificates the newest scan found
+    Inventory {
+        /// Print the list as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the fixes Zernel can apply, each with a way back
+    Fixes {
+        /// Print the list as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Apply a fix from `zernel pqc fixes`
+    Fix {
+        /// Name of the fix
+        id: String,
+        /// Apply without being asked first
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Take a fix out again
+    Revert {
+        /// Name of the fix
+        id: String,
+    },
+    /// Show past readiness scores and the fixes applied or taken out
+    History {
+        /// How many of each to show
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+        /// Print the history as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Sign every saved model that has no signature
+    SignModels {
+        /// Name of the key to sign with
+        #[arg(long, default_value = "default")]
+        key: String,
+        /// Take away the signatures this key made instead
+        #[arg(long)]
+        remove: bool,
+    },
 }
 
 /// The key store: `~/.zernel/pqc`, or `ZERNEL_PQC_DIR` if that is set.
@@ -439,6 +497,28 @@ fn boot_status() -> Result<()> {
     Ok(())
 }
 
+/// Sign the saved models that have no signature, or take this key's
+/// signatures away again.
+fn sign_models(key: &str, remove: bool) -> Result<()> {
+    let models = dirs::home_dir()
+        .ok_or_else(|| anyhow!("your home folder could not be found"))?
+        .join(".zernel")
+        .join("models");
+    let done = readiness::sign_models(&store(), key, remove, &models)?;
+    for line in &done.lines {
+        println!("{line}");
+    }
+    if remove {
+        println!("Signatures removed: {}", done.changed);
+    } else {
+        println!("Models signed with key '{key}': {}", done.changed);
+        if done.changed > 0 {
+            println!("To check one: zernel pqc verify ~/.zernel/models/<name>/<tag>");
+        }
+    }
+    Ok(())
+}
+
 pub async fn run(cmd: PqcCommands) -> Result<()> {
     match cmd {
         PqcCommands::Status => status(),
@@ -460,5 +540,13 @@ pub async fn run(cmd: PqcCommands) -> Result<()> {
         PqcCommands::Keys => list_keys(),
         PqcCommands::Import { file, name } => import(&file, &name),
         PqcCommands::BootStatus => boot_status(),
+        PqcCommands::Scan { json } => readiness::report(true, json).await,
+        PqcCommands::Report { json } => readiness::report(false, json).await,
+        PqcCommands::Inventory { json } => readiness::inventory(json).await,
+        PqcCommands::Fixes { json } => readiness::fixes(json).await,
+        PqcCommands::Fix { id, yes } => readiness::apply(&id, yes).await,
+        PqcCommands::Revert { id } => readiness::revert(&id).await,
+        PqcCommands::History { limit, json } => readiness::history(limit, json).await,
+        PqcCommands::SignModels { key, remove } => sign_models(&key, remove),
     }
 }

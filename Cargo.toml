@@ -4,6 +4,7 @@ members = [
     "zernel-scheduler",
     "zernel-ebpf",
     "zernel-cli",
+    "zernel-pqcd",
     "zernel-dashboard",
     "tests",
 ]

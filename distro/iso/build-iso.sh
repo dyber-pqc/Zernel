@@ -214,6 +214,8 @@ cp "$REPO_ROOT/target/release/zernel" config/includes.chroot/usr/local/bin/
 cp "$REPO_ROOT/target/release/zernel-ebpf" config/includes.chroot/usr/local/bin/zerneld
 cp "$REPO_ROOT/target/release/zernel-scheduler" config/includes.chroot/usr/local/bin/
 cp "$REPO_ROOT/target/release/zernel-dashboard" config/includes.chroot/usr/local/bin/ 2>/dev/null || true
+# The post-quantum readiness daemon behind `zernel pqc scan` and the apps.
+cp "$REPO_ROOT/target/release/zernel-pqcd" config/includes.chroot/usr/local/bin/
 
 # ML stack setup script and zernel install wrapper
 mkdir -p config/includes.chroot/opt/zernel
@@ -264,7 +266,10 @@ chmod +x config/hooks/live/05-redistribution.hook.chroot
 # ============================================================
 echo "[6/8] Adding sysctl configuration..."
 mkdir -p config/includes.chroot/etc/sysctl.d
-cp "$REPO_ROOT/distro/sysctl/99-zernel.conf" config/includes.chroot/etc/sysctl.d/
+# install, not cp: configuration files are 0644 in the image whatever their
+# mode in the checkout. A checkout that came through Windows marks every
+# file executable, and systemd complains about such unit files at each boot.
+install -m 0644 "$REPO_ROOT/distro/sysctl/99-zernel.conf" config/includes.chroot/etc/sysctl.d/
 
 mkdir -p config/includes.chroot/etc/zernel
 
@@ -273,16 +278,34 @@ mkdir -p config/includes.chroot/etc/zernel
 # ============================================================
 echo "[7/8] Adding systemd services..."
 mkdir -p config/includes.chroot/lib/systemd/system
-cp "$REPO_ROOT/distro/systemd/zerneld.service" config/includes.chroot/lib/systemd/system/
-cp "$REPO_ROOT/distro/systemd/zernel-scheduler.service" config/includes.chroot/lib/systemd/system/
-cp "$REPO_ROOT/distro/systemd/zernel-dashboard.service" config/includes.chroot/lib/systemd/system/
-cp "$REPO_ROOT/distro/systemd/ollama.service" config/includes.chroot/lib/systemd/system/
+for unit in zerneld zernel-scheduler zernel-dashboard ollama; do
+    install -m 0644 "$REPO_ROOT/distro/systemd/$unit.service" config/includes.chroot/lib/systemd/system/
+done
+
+# zernel-pqcd is started over D-Bus on first use, so it is not enabled
+# below: its unit, its name on the system bus, and the polkit actions that
+# say who may read its report and who may apply a fix.
+PQCD_FILES="$REPO_ROOT/zernel-pqcd/system"
+mkdir -p config/includes.chroot/usr/share/dbus-1/system-services
+mkdir -p config/includes.chroot/usr/share/dbus-1/system.d
+mkdir -p config/includes.chroot/usr/share/polkit-1/actions
+install -m 0644 "$PQCD_FILES/zernel-pqcd.service" config/includes.chroot/lib/systemd/system/
+install -m 0644 "$PQCD_FILES/org.dyber.zernel.Pqcd.service" config/includes.chroot/usr/share/dbus-1/system-services/
+install -m 0644 "$PQCD_FILES/org.dyber.zernel.Pqcd.conf" config/includes.chroot/usr/share/dbus-1/system.d/
+install -m 0644 "$PQCD_FILES/org.dyber.zernel.pqcd.policy" config/includes.chroot/usr/share/polkit-1/actions/
 
 # Enable services on boot
 cat > config/hooks/live/02-zernel-services.hook.chroot << 'HOOK'
 #!/bin/bash
 systemctl enable zerneld.service || true
 systemctl enable zernel-scheduler.service || true
+
+# The readiness daemon is started on demand, not enabled. It must at least
+# start against the image's libraries.
+/usr/local/bin/zernel-pqcd --version > /dev/null || {
+    echo "ERROR: zernel-pqcd does not run in the image" >&2
+    exit 1
+}
 HOOK
 chmod +x config/hooks/live/02-zernel-services.hook.chroot
 

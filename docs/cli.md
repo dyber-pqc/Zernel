@@ -459,6 +459,28 @@ Decryption fails, and writes nothing, if the key is wrong or a single bit of the
 
 [pqc-audit.md](pqc-audit.md) records what earlier versions did and claimed.
 
+### Readiness: scan and fix
+
+The same command looks at the cryptography of the whole machine: which parts a quantum computer could break, and what can be done about each today.
+
+```bash
+zernel pqc scan                         # Look at this machine now and print the report
+zernel pqc report                       # The newest report, without scanning again
+zernel pqc inventory                    # Every key and certificate the scan found
+zernel pqc fixes                        # The fixes Zernel has: what each changes, what may stop working
+sudo zernel pqc fix ssh-server-pq-kex   # Apply one. It asks first; --yes skips the question
+sudo zernel pqc revert ssh-server-pq-kex   # Take it out again
+zernel pqc history                      # Past scores, and every fix applied or taken out
+zernel pqc sign-models                  # Sign every saved model that has no signature
+zernel pqc sign-models --remove         # Take away the signatures your key made
+```
+
+`scan`, `report`, `inventory`, `fixes` and `history` take `--json`.
+
+The work is done by the service `zernel-pqcd`. The person at the machine may read the report. Over SSH, and for every fix, an administrator is needed: use `sudo`. Where the service is not running, `scan` scans directly with your own rights and says so, and root can still apply or take out a fix.
+
+[pqc-readiness.md](pqc-readiness.md) says what is checked, how the score is worked out, what each fix writes, and what the scan does not see.
+
 ## Smart GPU Power Management (`zernel power`)
 
 Phase-aware GPU power management that reduces energy 10-20% with <1% throughput impact.

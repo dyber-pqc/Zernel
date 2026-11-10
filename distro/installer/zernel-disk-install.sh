@@ -318,9 +318,17 @@ for list in $DESKTOP_LISTS; do
     [ -r "$LIST_DIR/$list.list" ] || DESKTOP_AVAILABLE=0
 done
 
+# What makes the readiness daemon reachable: its name on the system bus,
+# and the polkit actions that say who may read its report and apply a fix.
+PQCD_BUS_FILES="/usr/share/dbus-1/system-services/org.dyber.zernel.Pqcd.service
+/usr/share/dbus-1/system.d/org.dyber.zernel.Pqcd.conf
+/usr/share/polkit-1/actions/org.dyber.zernel.pqcd.policy"
+
 for file in /usr/local/bin/zernel /usr/local/bin/zerneld /usr/local/bin/zernel-scheduler \
-    /usr/local/bin/zernel-install /opt/zernel/setup-ml-stack.sh /etc/sysctl.d/99-zernel.conf \
-    /lib/systemd/system/zerneld.service /lib/systemd/system/zernel-scheduler.service; do
+    /usr/local/bin/zernel-pqcd /usr/local/bin/zernel-install /opt/zernel/setup-ml-stack.sh \
+    /etc/sysctl.d/99-zernel.conf /lib/systemd/system/zerneld.service \
+    /lib/systemd/system/zernel-scheduler.service /lib/systemd/system/zernel-pqcd.service \
+    $PQCD_BUS_FILES; do
     [ -e "$file" ] || die "${file} is missing. Run the installer from the Zernel live image."
 done
 
@@ -668,19 +676,25 @@ in_target apt-get clean
 step "Installing Zernel components..."
 # The parts of the live image that are not packages: binaries, services,
 # kernel tuning and the ML stack setup script.
-for binary in zernel zerneld zernel-scheduler zernel-install; do
+for binary in zernel zerneld zernel-scheduler zernel-pqcd zernel-install; do
     install -D -m 0755 "/usr/local/bin/$binary" "$MOUNT/usr/local/bin/$binary"
 done
 if [ -e /usr/local/bin/zernel-dashboard ]; then
     install -D -m 0755 /usr/local/bin/zernel-dashboard "$MOUNT/usr/local/bin/zernel-dashboard"
 fi
 
-for unit in zerneld zernel-scheduler zernel-dashboard ollama; do
+for unit in zerneld zernel-scheduler zernel-dashboard zernel-pqcd ollama; do
     if [ -e "/lib/systemd/system/$unit.service" ]; then
         install -D -m 0644 "/lib/systemd/system/$unit.service" "$MOUNT/lib/systemd/system/$unit.service"
     fi
 done
 in_target systemctl enable zerneld.service zernel-scheduler.service
+
+# The readiness daemon is started over D-Bus on first use, so it is not
+# enabled, only made reachable.
+for file in $PQCD_BUS_FILES; do
+    install -D -m 0644 "$file" "$MOUNT$file"
+done
 
 install -D -m 0644 /etc/sysctl.d/99-zernel.conf "$MOUNT/etc/sysctl.d/99-zernel.conf"
 install -D -m 0755 /opt/zernel/setup-ml-stack.sh "$MOUNT/opt/zernel/setup-ml-stack.sh"

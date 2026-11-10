@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+<!-- Copyright (C) 2026 Dyber, Inc. -->
+<policyconfig>
+  <vendor>Dyber, Inc.</vendor>
+  <vendor_url>https://dyber.org</vendor_url>
+
+  <!-- The report names every account's keys, so it is for the person at
+       the machine and for administrators, not for every remote login. -->
+  <action id="org.dyber.zernel.pqcd.read">
+    <description>Read the post-quantum readiness report</description>
+    <message>Authentication is needed to read the post-quantum readiness report of this machine</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+
+  <!-- A fix changes how the SSH server or client behaves. Asked for
+       every time. -->
+  <action id="org.dyber.zernel.pqcd.fix">
+    <description>Apply or take out a post-quantum fix</description>
+    <message>Authentication is needed to change the cryptography settings of this machine</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+</policyconfig>
