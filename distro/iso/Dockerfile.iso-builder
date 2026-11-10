@@ -1,23 +1,32 @@
-# Zernel ISO Builder — Docker-based
+# Zernel ISO Builder: Docker-based
 # Copyright (C) 2026 Dyber, Inc.
 #
-# Builds the Zernel ISO inside a proper Debian container,
-# avoiding WSL chroot/device limitations.
+# Builds the Zernel ISO inside a Debian 13 container, avoiding WSL
+# chroot/device limitations. Works from Linux, macOS and Windows hosts.
 #
 # Usage:
 #   cd /path/to/zernel
 #   docker build -f distro/iso/Dockerfile.iso-builder -t zernel-iso-builder .
-#   docker run --privileged -v $(pwd)/output:/output zernel-iso-builder
+#   docker run --rm --privileged -v $(pwd)/output:/output zernel-iso-builder
+#
+# Pick the profile with ZERNEL_PROFILE (server is the default):
+#   docker run --rm --privileged -e ZERNEL_PROFILE=desktop \
+#       -v $(pwd)/output:/output zernel-iso-builder
+#
+# Optional: keep downloads between builds with a named volume:
+#   -v zernel-iso-build:/tmp/zernel-iso-build
 #
 # The ISO will appear at ./output/zernel-*.iso
 
-FROM debian:bookworm
+FROM debian:trixie
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     live-build debootstrap squashfs-tools \
+    apt-utils bzip2 cpio file rsync wget xz-utils \
     curl git ca-certificates \
     build-essential pkg-config libssl-dev \
     debian-archive-keyring \
+    dpkg-dev debhelper librsvg2-bin \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Rust
@@ -29,8 +38,10 @@ COPY . .
 
 RUN mkdir -p /output
 
+ENV ZERNEL_PROFILE=server
+ENV ZERNEL_BUILD_DIR=/tmp/zernel-iso-build
+
 CMD ["bash", "-c", "\
-    export ZERNEL_BUILD_DIR=/tmp/zernel-iso-build && \
-    ./distro/iso/build-iso.sh --profile server && \
-    cp distro/iso/zernel-*.iso /output/ 2>/dev/null && \
-    echo 'ISO files:' && ls -lh /output/*.iso 2>/dev/null || echo 'ISO build failed'"]
+    bash ./distro/iso/build-iso.sh && \
+    cp distro/iso/zernel-*.iso /output/ && \
+    echo 'ISO files:' && ls -lh /output/*.iso || { echo 'ISO build failed'; exit 1; }"]

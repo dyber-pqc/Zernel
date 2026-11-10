@@ -3,9 +3,20 @@
 # Copyright (C) 2026 Dyber, Inc.
 #
 # Builds a bootable Zernel Linux ISO using Debian live-build.
-# Requires: live-build, debootstrap, squashfs-tools, sudo
+# Base: Debian 13 "trixie" (Linux 6.12, KDE Plasma 6, OpenSSL 3.5).
+#
+# Requires: live-build, debootstrap, squashfs-tools, cargo, dpkg-dev,
+#   debhelper, sudo. The desktop profile also needs librsvg2-bin.
+#
+# Every image is branded as Zernel: its own os-release (zernel-release),
+# boot menu (distro/iso/bootloaders) and live user. Check the notes at each
+# step before adding anything that would show the base distribution's name.
 #
 # Usage: sudo ./build-iso.sh [--profile desktop|server] [--arch amd64|arm64]
+#
+# Profiles:
+#   server   no GUI
+#   desktop  KDE Plasma 6 with the Zernel Lattice Glass look
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -22,7 +33,17 @@ while [[ $# -gt 0 ]]; do
         *) shift ;;
     esac
 done
+
+case "$PROFILE" in
+    desktop|server) ;;
+    *)
+        echo "ERROR: unknown profile '${PROFILE}'. Use: desktop, server."
+        exit 1
+        ;;
+esac
+
 VERSION="0.1.0"
+DEBIAN_RELEASE="trixie"
 ISO_NAME="zernel-${VERSION}-${PROFILE}-${ARCH}.iso"
 
 echo "╔═══════════════════════════════════════╗"
@@ -31,16 +52,21 @@ echo "╚═══════════════════════�
 echo ""
 echo "  Profile:      ${PROFILE}"
 echo "  Architecture: ${ARCH}"
+echo "  Debian base:  ${DEBIAN_RELEASE}"
 echo "  Repository:   ${REPO_ROOT}"
 echo "  Build dir:    ${BUILD_DIR}"
 echo "  Output:       ${SCRIPT_DIR}/${ISO_NAME}"
 echo ""
 
 # Check prerequisites
-for cmd in lb debootstrap mksquashfs cargo; do
+REQUIRED_CMDS="lb debootstrap mksquashfs cargo dpkg-buildpackage dh"
+if [ "$PROFILE" = "desktop" ]; then
+    REQUIRED_CMDS="$REQUIRED_CMDS rsvg-convert"
+fi
+for cmd in $REQUIRED_CMDS; do
     if ! command -v "$cmd" &> /dev/null; then
         echo "ERROR: ${cmd} not found."
-        echo "Install: apt install live-build debootstrap squashfs-tools"
+        echo "Install: apt install live-build debootstrap squashfs-tools dpkg-dev debhelper librsvg2-bin"
         exit 1
     fi
 done
@@ -50,20 +76,30 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
-# Clean previous build
-rm -rf "$BUILD_DIR"
+# Clean the previous build, but keep live-build's download cache so a
+# rebuild does not fetch every package again.
 mkdir -p "$BUILD_DIR"
 cd "$BUILD_DIR"
+if [ -d .build ]; then
+    lb clean > /dev/null 2>&1 || true
+fi
+find "$BUILD_DIR" -mindepth 1 -maxdepth 1 ! -name cache -exec rm -rf {} +
 
 # ============================================================
 # Step 1: Configure live-build
 # ============================================================
 DEBIAN_MIRROR="http://deb.debian.org/debian"
 
-echo "[1/7] Configuring live-build..."
+echo "[1/8] Configuring live-build..."
+# Package signatures are verified (apt's default). Do not add
+# --apt-secure false or AllowInsecureRepositories here.
+#
+# loglevel=3 keeps harmless early-boot errors off the screen between the
+# boot menu and the login splash (for example systemd-ssh-generator on
+# machines without a vsock device). The fail-safe entry stays verbose.
 lb config \
     --architecture "${ARCH}" \
-    --distribution bookworm \
+    --distribution "${DEBIAN_RELEASE}" \
     --archive-areas "main contrib non-free non-free-firmware" \
     --mirror-bootstrap "${DEBIAN_MIRROR}" \
     --mirror-chroot "${DEBIAN_MIRROR}" \
@@ -71,36 +107,48 @@ lb config \
     --parent-mirror-bootstrap "${DEBIAN_MIRROR}" \
     --parent-mirror-chroot "${DEBIAN_MIRROR}" \
     --parent-mirror-binary "${DEBIAN_MIRROR}" \
-    --debootstrap-options "--keyring=/usr/share/keyrings/debian-archive-keyring.gpg --include=gpgv,ca-certificates,apt-transport-https" \
+    --debootstrap-options "--keyring=/usr/share/keyrings/debian-archive-keyring.gpg --include=gpgv,ca-certificates" \
     --binary-images iso-hybrid \
+    --bootappend-live "boot=live components quiet loglevel=3" \
     --iso-application "Zernel" \
     --iso-publisher "Dyber, Inc." \
+    --iso-preparer "Dyber, Inc." \
     --iso-volume "Zernel ${VERSION}" \
-    --memtest none \
-    --apt-options "--yes -o Acquire::AllowInsecureRepositories=true -o Acquire::AllowDowngradeToInsecureRepositories=true" \
-    --apt-secure false
+    --memtest none
+
+# Boot menu: Zernel artwork and entry names instead of live-build's own
+mkdir -p config/bootloaders
+cp -r "$REPO_ROOT/distro/iso/bootloaders/." config/bootloaders/
+
+# Live session: Zernel host and user names instead of live-config's defaults
+mkdir -p config/includes.chroot/etc/live/config.conf.d
+cat > config/includes.chroot/etc/live/config.conf.d/zernel.conf << 'LIVECONF'
+LIVE_HOSTNAME="zernel"
+LIVE_USERNAME="zernel"
+LIVE_USER_FULLNAME="Zernel Live User"
+LIVECONF
 
 # ============================================================
-# Step 2: Add base packages
+# Step 2: Add package lists
 # ============================================================
-echo "[2/8] Adding base packages..."
+echo "[2/8] Adding package lists..."
 cp "$REPO_ROOT/distro/packages/base-packages.list" \
     config/package-lists/base.list.chroot
 cp "$REPO_ROOT/distro/packages/ai-ml-stack.list" \
     config/package-lists/ai-ml.list.chroot
 
 if [ "$PROFILE" = "desktop" ]; then
-    echo "  Adding GNOME desktop packages..."
-    cp "$REPO_ROOT/distro/packages/gnome-packages.list" \
-        config/package-lists/gnome.list.chroot
+    echo "  Adding KDE Plasma desktop packages..."
+    cp "$REPO_ROOT/distro/packages/plasma-packages.list" \
+        config/package-lists/plasma.list.chroot
     cp "$REPO_ROOT/distro/packages/desktop-apps.list" \
         config/package-lists/desktop-apps.list.chroot
 fi
 
 # ============================================================
-# Step 3: NVIDIA repository and packages
+# Step 3: NVIDIA repository
 # ============================================================
-echo "[3/7] Adding NVIDIA repository..."
+echo "[3/8] Adding NVIDIA repository..."
 # Fix /dev/null inside chroot (WSL workaround)
 mkdir -p config/hooks/live
 cat > config/hooks/live/00-fix-dev-null.hook.chroot << 'DEVFIX'
@@ -110,28 +158,29 @@ if [ ! -c /dev/null ]; then
     mknod -m 666 /dev/null c 1 3 2>/dev/null || true
 fi
 chmod 666 /dev/null 2>/dev/null || true
-# Ensure gpgv is available
-apt-get install -y --no-install-recommends gpgv 2>/dev/null || true
 DEVFIX
 chmod +x config/hooks/live/00-fix-dev-null.hook.chroot
 
-# NVIDIA repo is added inside chroot via hook (needs ca-certificates first)
-cat > config/hooks/live/01-nvidia-keyring.hook.chroot << 'HOOK'
+# The NVIDIA repository is only configured, with its own signing key.
+# Nothing from it is bundled: CUDA is installed from the vendor on demand.
+if [ "$ARCH" = "amd64" ]; then
+    cat > config/hooks/live/01-nvidia-keyring.hook.chroot << 'HOOK'
 #!/bin/bash
 set -e
 apt-get update -qq
-apt-get install -y --no-install-recommends gnupg2 curl ca-certificates
-curl -fsSL https://developer.download.nvidia.com/compute/cuda/repos/debian12/x86_64/3bf863cc.pub | gpg --dearmor -o /usr/share/keyrings/nvidia-cuda.gpg
-echo "deb [signed-by=/usr/share/keyrings/nvidia-cuda.gpg] https://developer.download.nvidia.com/compute/cuda/repos/debian12/x86_64/ /" > /etc/apt/sources.list.d/nvidia-cuda.list
+apt-get install -y --no-install-recommends gnupg curl ca-certificates
+curl -fsSL https://developer.download.nvidia.com/compute/cuda/repos/debian13/x86_64/8793F200.pub | gpg --dearmor -o /usr/share/keyrings/nvidia-cuda.gpg
+echo "deb [signed-by=/usr/share/keyrings/nvidia-cuda.gpg] https://developer.download.nvidia.com/compute/cuda/repos/debian13/x86_64/ /" > /etc/apt/sources.list.d/nvidia-cuda.list
 apt-get update -qq
 echo "NVIDIA repository configured"
 HOOK
-chmod +x config/hooks/live/01-nvidia-keyring.hook.chroot
+    chmod +x config/hooks/live/01-nvidia-keyring.hook.chroot
+fi
 
 # ============================================================
 # Step 4: Build Zernel binaries
 # ============================================================
-echo "[4/7] Building Zernel binaries..."
+echo "[4/8] Building Zernel binaries..."
 (cd "$REPO_ROOT" && cargo build --workspace --release)
 
 mkdir -p config/includes.chroot/usr/local/bin
@@ -147,33 +196,43 @@ cp "$REPO_ROOT/distro/scripts/zernel-install" config/includes.chroot/usr/local/b
 chmod +x config/includes.chroot/usr/local/bin/zernel-install
 
 # ============================================================
-# Step 5: Add sysctl configuration
+# Step 5: Build Zernel packages
 # ============================================================
-echo "[5/7] Adding sysctl configuration..."
+echo "[5/8] Building Zernel packages..."
+# Every .deb in config/packages.chroot is installed into the image.
+mkdir -p config/packages.chroot
+
+# All profiles: the Zernel identity (os-release, banners, dpkg vendor) and
+# the Selawik font, which the boot menu artwork is drawn with.
+bash "$REPO_ROOT/distro/scripts/build-deb.sh" "$REPO_ROOT/distro/zernel-release" config/packages.chroot
+bash "$REPO_ROOT/distro/scripts/build-deb.sh" "$REPO_ROOT/zernel-desktop/fonts/fonts-selawik" config/packages.chroot
+cp "$REPO_ROOT/distro/iso/hooks/04-zernel-branding.hook.chroot" config/hooks/live/
+chmod +x config/hooks/live/04-zernel-branding.hook.chroot
+
+if [ "$PROFILE" = "desktop" ]; then
+    bash "$REPO_ROOT/zernel-desktop/build-debs.sh" config/packages.chroot
+    cp "$REPO_ROOT/distro/iso/hooks/03-plasma-setup.hook.chroot" config/hooks/live/
+    chmod +x config/hooks/live/03-plasma-setup.hook.chroot
+fi
+
+# ============================================================
+# Step 6: Add sysctl configuration
+# ============================================================
+echo "[6/8] Adding sysctl configuration..."
 mkdir -p config/includes.chroot/etc/sysctl.d
 cp "$REPO_ROOT/distro/sysctl/99-zernel.conf" config/includes.chroot/etc/sysctl.d/
 
 mkdir -p config/includes.chroot/etc/zernel
 
 # ============================================================
-# Step 6: Add systemd services
+# Step 7: Add systemd services
 # ============================================================
-echo "[6/7] Adding systemd services..."
+echo "[7/8] Adding systemd services..."
 mkdir -p config/includes.chroot/lib/systemd/system
 cp "$REPO_ROOT/distro/systemd/zerneld.service" config/includes.chroot/lib/systemd/system/
 cp "$REPO_ROOT/distro/systemd/zernel-scheduler.service" config/includes.chroot/lib/systemd/system/
 cp "$REPO_ROOT/distro/systemd/zernel-dashboard.service" config/includes.chroot/lib/systemd/system/
 cp "$REPO_ROOT/distro/systemd/ollama.service" config/includes.chroot/lib/systemd/system/
-
-# GNOME extension and branding (desktop profile only)
-if [ "$PROFILE" = "desktop" ]; then
-    echo "  Adding GNOME extension and branding..."
-    mkdir -p config/includes.chroot/tmp/zernel-gnome
-    cp -r "$REPO_ROOT/distro/gnome/zernel-gpu-indicator@dyber.org" config/includes.chroot/tmp/zernel-gnome/
-    cp -r "$REPO_ROOT/distro/gnome/overrides" config/includes.chroot/tmp/zernel-gnome/
-    cp "$REPO_ROOT/distro/iso/hooks/03-gnome-setup.hook.chroot" config/hooks/live/
-    chmod +x config/hooks/live/03-gnome-setup.hook.chroot
-fi
 
 # Enable services on boot
 cat > config/hooks/live/02-zernel-services.hook.chroot << 'HOOK'
@@ -184,9 +243,9 @@ HOOK
 chmod +x config/hooks/live/02-zernel-services.hook.chroot
 
 # ============================================================
-# Step 7: Build the ISO
+# Step 8: Build the ISO
 # ============================================================
-echo "[7/7] Building ISO (this may take 15-30 minutes)..."
+echo "[8/8] Building ISO (this may take 15-30 minutes)..."
 
 # WSL workaround: ensure /dev/null exists in chroot before lb build
 if [ -d "chroot" ]; then

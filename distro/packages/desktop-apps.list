@@ -1,17 +1,17 @@
-# Zernel Desktop — Additional Applications
+# Zernel Desktop: Additional Applications
 # Copyright (C) 2026 Dyber, Inc.
 
 # Web Browser
 firefox-esr
 
 # Image Viewer
-eog
+gwenview
 
 # PDF Viewer
-evince
+okular
 
 # Calculator
-gnome-calculator
+kcalc
 
 # System Monitor (enhanced)
 nvtop

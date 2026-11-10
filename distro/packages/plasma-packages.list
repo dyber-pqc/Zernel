@@ -1,0 +1,77 @@
+# Zernel Desktop: KDE Plasma 6 packages
+# Copyright (C) 2026 Dyber, Inc.
+# Installed when profile=desktop
+#
+# The Zernel look itself (fonts-selawik, zernel-desktop-theme,
+# zernel-plasma-widgets, zernel-desktop-settings) is built from
+# zernel-desktop/ and added to the image by distro/iso/build-iso.sh.
+
+# Plasma shell and window manager (Wayland session, X11 fallback)
+plasma-desktop
+plasma-workspace
+kwin-wayland
+kwin-x11
+xwayland
+xserver-xorg
+
+# Plasma look: Breeze widgets, icons, cursors, window decoration and the
+# dark translucent panel theme the Zernel defaults build on
+breeze
+breeze-icon-theme
+breeze-cursor-theme
+breeze-gtk-theme
+kwin-style-breeze
+plasma-desktoptheme
+plasma-integration
+kde-config-gtk-style
+
+# System settings and session services
+systemsettings
+kinfocenter
+kscreen
+powerdevil
+bluedevil
+plasma-nm
+plasma-pa
+plasma-systemmonitor
+kde-cli-tools
+kmenuedit
+polkit-kde-agent-1
+xdg-desktop-portal-kde
+
+# Used by Zernel widgets
+qml6-module-org-kde-plasma-plasma5support
+
+# Display manager
+sddm
+sddm-theme-breeze
+kde-config-sddm
+
+# File manager, terminal, text editor, archives, screenshots
+dolphin
+kio-extras
+ffmpegthumbs
+konsole
+kate
+ark
+kde-spectacle
+
+# System
+dbus-user-session
+xdg-utils
+xdg-user-dirs
+
+# Fonts (Selawik comes from fonts-selawik; fonts-b612 provides B612 Mono,
+# the Zernel monospace font)
+fonts-b612
+fonts-noto-core
+fonts-noto-color-emoji
+fonts-liberation2
+
+# Audio
+pipewire
+pipewire-pulse
+wireplumber
+
+# Accessibility
+at-spi2-core
