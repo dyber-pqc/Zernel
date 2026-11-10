@@ -83,7 +83,7 @@
 <div class="hero">
     <h1><span>Zernel</span></h1>
     <p class="tagline">The first operating system where the kernel itself understands machine learning.</p>
-    <p class="stat">Faster training. Lower energy costs. Quantum-secure models. Zero code changes.</p>
+    <p class="stat">Faster training. Lower energy costs. Signed and encrypted models. Zero code changes.</p>
     <div class="cta">
         <a href="https://github.com/dyber-pqc/Zernel" class="primary">View on GitHub</a>
         <a href="/demo.html" class="secondary">▶ Watch Demo</a>
@@ -157,8 +157,8 @@
             <p style="margin-top: 8px;"><code>zernel serve start ./model</code></p>
         </div>
         <div class="card">
-            <h3>PQC Security</h3>
-            <p>Quantum-resistant encryption and signatures for model weights. AES-256-GCM + ML-KEM compatible.</p>
+            <h3>Model Signing and Encryption</h3>
+            <p>ML-DSA signatures, and ML-KEM with X25519 encryption, for model weights. Done by OpenSSL 3.5.</p>
             <p style="margin-top: 8px;"><code>zernel pqc sign ./model</code> <code>zernel pqc encrypt</code></p>
         </div>
         <div class="card">
@@ -172,9 +172,9 @@
             <p style="margin-top: 8px;"><code>zernel job submit --target ssh --nodes 4</code></p>
         </div>
         <div class="card">
-            <h3>Compliance</h3>
-            <p>SOC 2 and HIPAA compliance reports. Immutable audit trail, data lineage, model provenance.</p>
-            <p style="margin-top: 8px;"><code>zernel audit report --standard soc2</code></p>
+            <h3>Audit Trail</h3>
+            <p>Experiment history export, data lineage and signature checks, as evidence for an audit.</p>
+            <p style="margin-top: 8px;"><code>zernel audit export --format json</code></p>
         </div>
     </div>
 </div>
@@ -200,12 +200,12 @@
         <tr><td>CPU Scheduler</td><td class="x">CFS (generic)</td><td class="check">sched_ext with 5 ML phase types</td></tr>
         <tr><td>GPU Observability</td><td class="x">nvidia-smi (poll-based)</td><td class="check">5 eBPF probes (real-time, zero overhead)</td></tr>
         <tr><td>Power Management</td><td class="x">Static limits</td><td class="check">Phase-aware dynamic clocks (10-20% savings)</td></tr>
-        <tr><td>Model Security</td><td class="x">Plaintext, RSA keys</td><td class="check">PQC encryption + quantum-resistant signatures</td></tr>
+        <tr><td>Model Security</td><td class="x">Plaintext, RSA keys</td><td class="check">ML-DSA signatures, ML-KEM with X25519 encryption</td></tr>
         <tr><td>Setup Time</td><td class="x">Days (drivers, CUDA, frameworks)</td><td class="check">Minutes (pre-installed, pre-validated)</td></tr>
         <tr><td>Experiment Tracking</td><td class="x">Install MLflow separately</td><td class="check">Built-in, zero config</td></tr>
         <tr><td>Debugging</td><td class="x">nvidia-smi + guessing</td><td class="check">zernel debug why-slow (automated)</td></tr>
         <tr><td>Cost Tracking</td><td class="x">Custom scripts</td><td class="check">zernel fleet costs (built-in)</td></tr>
-        <tr><td>Compliance</td><td class="x">Manual audit</td><td class="check">zernel audit report (one command)</td></tr>
+        <tr><td>Audit evidence</td><td class="x">Collected by hand</td><td class="check">zernel audit export, zernel pqc verify</td></tr>
     </table>
 </div>
 

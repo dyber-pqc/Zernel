@@ -30,10 +30,14 @@ uuid = { version = "1", features = ["v4"] }
 dirs = "6"
 tabled = "0.17"
 futures-util = "0.3"
-sha2 = "0.10"
-aes-gcm = "0.10"
-rand = "0.8"
 base64 = "0.22"
+# zernel pqc: all cryptography is done by the system's OpenSSL. ML-DSA and
+# ML-KEM need OpenSSL 3.5 or later when the program runs; it builds
+# against any 3.x. 0.10.82 is the first release that names those key types.
+openssl = "0.10.82"
+openssl-sys = "0.9.118"
+foreign-types = "0.3"
+zeroize = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -385,31 +385,79 @@ zernel install all             # Install everything
 zernel install --list          # Show all 25+ available tools
 ```
 
-## Post-Quantum Cryptography (`zernel pqc`)
+## Post-Quantum Signatures and Encryption (`zernel pqc`)
 
-Quantum-resistant cryptographic tools for protecting ML assets.
+Signs and encrypts model files with the post-quantum algorithms NIST standardized in 2024.
 
 ```bash
-zernel pqc status              # Show PQC configuration and key status
-zernel pqc keygen --name mykey # Generate ML-KEM + ML-DSA compatible keypair
-zernel pqc sign ./model --key mykey     # Sign a model/checkpoint (SHA-256 + HMAC)
-zernel pqc verify ./model               # Verify signature integrity
-zernel pqc encrypt ./model --key mykey  # Encrypt with AES-256-GCM (PQC key exchange)
-zernel pqc decrypt ./model.zernel-enc --key mykey  # Decrypt
-zernel pqc boot-verify         # Verify UEFI Secure Boot chain
-zernel pqc keys                # List all PQC keys
+zernel pqc status                       # Which algorithms this system provides, and the key store
+zernel pqc keygen --name mykey          # New keys: ML-DSA for signing, ML-KEM and X25519 for encryption
+zernel pqc keygen --name top --level 5  # The stronger parameter sets
+zernel pqc sign ./model --key mykey     # Sign a file or a whole folder
+zernel pqc verify ./model               # Check it. Exits non-zero unless everything is as signed
+zernel pqc verify ./model --pub their.pub.pem   # Check against a public key file
+zernel pqc encrypt weights.bin --key mykey      # Encrypt a file to a key
+zernel pqc encrypt weights.bin --pub their.pub.pem
+zernel pqc decrypt weights.bin.zernel-enc --key mykey
+zernel pqc keys                         # List keys
+zernel pqc import their.pub.pem --name partner  # Keep somebody's public keys
+zernel pqc boot-status                  # Firmware and Secure Boot state. It verifies nothing
 ```
 
-### Why PQC for ML?
-- **Model protection**: ML model weights are worth millions. Quantum computers could break RSA/ECDH key exchange used to protect them.
-- **Provenance**: Cryptographic signatures prove who trained a model, when, on what data.
-- **Tamper detection**: If a checkpoint is modified, signature verification fails immediately.
-- **Compliance**: PQC is required by NIST for all new federal systems by 2035.
-
 ### Algorithms
-- **Signing**: ML-DSA-65 compatible (FIPS 204) — SHA-256 HMAC with 256-bit keys
-- **Encryption**: ML-KEM-768 compatible (FIPS 203) — AES-256-GCM with PQC key encapsulation
-- **Hashing**: SHA-256 for file integrity
+
+| | Level 3 (default) | Level 5 |
+|---|---|---|
+| Signature | ML-DSA-65 (FIPS 204) | ML-DSA-87 |
+| Key agreement | ML-KEM-768 (FIPS 203) together with X25519 | ML-KEM-1024 together with X25519 |
+| Key derivation | HKDF-SHA-256 | HKDF-SHA-512 |
+| File cipher | AES-256-GCM | AES-256-GCM |
+| File hashes | SHA-256 | SHA-512 |
+
+Level 5 uses the ML-KEM, ML-DSA, AES and SHA parameter sets that CNSA 2.0 names. X25519 is used beside ML-KEM at both levels, so that a flaw found in one of the two does not expose a file.
+
+All of it is done by the system's OpenSSL, which must be version 3.5 or later. Zernel ships 3.5. On a system with an older OpenSSL, `zernel pqc status` says so and the other commands refuse to run.
+
+### Keys
+
+`zernel pqc keygen --name NAME` writes two files to `~/.zernel/pqc` (or to `ZERNEL_PQC_DIR`):
+
+- `NAME.key.pem`: the private keys, readable by you only. Back it up: there is no other copy and no way to recover it.
+- `NAME.pub.pem`: the public keys. Give this file to anyone who checks your signatures or encrypts files for you.
+
+Both are standard PEM files that `openssl pkey` can read. The private key file is not protected by a passphrase: keep it on an encrypted disk.
+
+### Signatures
+
+`zernel pqc sign PATH` writes `PATH.zernel-sig`. For a folder, one signature covers every file in it: a changed file, a missing file and a file added later all make `verify` fail.
+
+`zernel pqc verify PATH` succeeds only if the signature was made by a key you trust: one in your key store, or the one you pass with `--pub`. A signature only says who signed. Check a public key's id with its owner before you rely on it.
+
+A signature can be checked without Zernel:
+
+```bash
+jq -r .manifest model.zernel-sig | base64 -d > manifest.json
+jq -r .signature model.zernel-sig | base64 -d > manifest.sig
+openssl pkeyutl -verify -pubin -inkey their.pub.pem -in manifest.json -sigfile manifest.sig
+jq -r '.entries[] | .hash + "  model/" + .path' manifest.json | sha256sum -c -
+```
+
+### Encryption
+
+`zernel pqc encrypt FILE` writes `FILE.zernel-enc` and leaves the original in place. `--remove` deletes it afterwards, with an ordinary delete. Only single files are encrypted: pack a folder with `tar` first.
+
+Decryption fails, and writes nothing, if the key is wrong or a single bit of the file has changed, including a file that was cut short.
+
+### Limits
+
+- The algorithms are standard. The encrypted file format, and the way ML-KEM and X25519 are combined in it, are Zernel's own and have had no outside review.
+- Nothing here is FIPS validated.
+- Private keys are stored without a passphrase.
+- The signing time in a signature is what the signer's clock said. Nothing proves it.
+- There is no post-quantum boot chain, and Zernel does not support Secure Boot.
+- Files from Zernel 0.1.0: `.zernel-enc` files still decrypt with the key they were made with. `.zernel-sig` files from that version were keyed checksums, not signatures, and must be made again.
+
+[pqc-audit.md](pqc-audit.md) records what earlier versions did and claimed.
 
 ## Smart GPU Power Management (`zernel power`)
 
@@ -455,25 +503,20 @@ zernel fleet plan --growth 15  # 12-month capacity forecast
 zernel fleet health            # Check all fleet subsystems
 ```
 
-## Compliance & Audit Trail (`zernel audit`)
+## Audit Trail (`zernel audit`)
 
-Immutable training logs, data lineage, model provenance, and compliance exports.
+What Zernel recorded about experiments and models, for you or an auditor to read.
 
 ```bash
-zernel audit trail <exp-id>    # Full audit record for an experiment
-zernel audit export --format json   # Export all experiment metadata
-zernel audit export --format csv    # CSV format for spreadsheets
-zernel audit lineage model:tag      # Data lineage chain
-zernel audit provenance <id>        # Model provenance (5-step chain)
-zernel audit report --standard soc2   # SOC 2 Type II compliance report
-zernel audit report --standard hipaa  # HIPAA compliance controls
+zernel audit trail <exp-id>    # One experiment, and whether the signature of its log is valid
+zernel audit export --format json   # Export the experiment history
+zernel audit export --format csv    # The same, for spreadsheets
+zernel audit lineage model:tag      # What the model registry recorded about a model
+zernel audit provenance <id>        # Lists what a provenance record is made of. It checks nothing yet
+zernel audit report                 # Lists the evidence Zernel can give an auditor
 ```
 
-### Compliance Standards Supported
-- **SOC 2 Type II**: CC6.1 (access controls), CC6.6 (encryption), CC7.2 (monitoring), CC8.1 (change management)
-- **HIPAA**: 164.312(a) (access control), 164.312(e) (transmission security), 164.312(b) (audit controls)
-- **ISO 27001**: Information security management
-- **GDPR**: Data processing records
+Zernel collects evidence. It does not produce SOC 2, HIPAA, ISO 27001 or GDPR reports: whether a standard is met is for an auditor to decide. The experiment history is an ordinary SQLite file. To make a record tamper-evident, sign it with `zernel pqc sign`.
 
 ## Developer Onboarding (`zernel onboard`)
 

@@ -1,570 +1,464 @@
-// Copyright (C) 2026 Dyber, Inc. — Proprietary
+// Copyright (C) 2026 Dyber, Inc. Proprietary.
 
-//! zernel pqc — Post-Quantum Cryptography tools
+//! zernel pqc: post-quantum signatures and encryption for files.
 //!
-//! Provides quantum-resistant cryptographic operations for ML assets:
-//! - Key generation (ML-KEM + ML-DSA compatible keypairs)
-//! - Model/checkpoint signing and verification
-//! - Model/data encryption with PQC key exchange
-//! - Secure boot chain verification
+//! - Signatures: ML-DSA (FIPS 204)
+//! - Encryption: ML-KEM (FIPS 203) together with X25519, then AES-256-GCM
 //!
-//! Uses SHA-256 + AES-256-GCM as the symmetric core, with PQC key
-//! encapsulation and signatures wrapping the symmetric keys.
+//! The cryptography is done by the system's OpenSSL, which needs to be
+//! 3.5 or later. This file is only the command line: see `crate::pqc`.
 
-use aes_gcm::aead::{Aead, KeyInit, OsRng};
-use aes_gcm::{Aes256Gcm, Nonce};
-use anyhow::{Context, Result};
-use base64::Engine;
+use crate::pqc::keys::{self, Kind, Level, PrivateKeys, PublicKeys, Store, LEVELS};
+use crate::pqc::{ossl, seal, sign};
+use anyhow::{anyhow, bail, Context, Result};
 use clap::Subcommand;
-use rand::RngCore;
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-
-const ZERNEL_PQC_VERSION: &str = "1.0";
-const KEY_DIR: &str = ".zernel/pqc";
 
 #[derive(Subcommand)]
 pub enum PqcCommands {
-    /// Show PQC configuration and key status
+    /// Show which algorithms this system provides, and the key store
     Status,
-    /// Generate a new PQC keypair (ML-KEM + ML-DSA compatible)
+    /// Generate signing and encryption keys (ML-DSA, ML-KEM, X25519)
     Keygen {
-        /// Key name/label
+        /// Name of the new key
         #[arg(long, default_value = "default")]
         name: String,
+        /// Strength: 3 (ML-DSA-65, ML-KEM-768) or 5 (ML-DSA-87, ML-KEM-1024)
+        #[arg(long, default_value_t = 3)]
+        level: u8,
+        /// Replace a key of the same name
+        #[arg(long)]
+        force: bool,
     },
-    /// Sign a model, checkpoint, or file
+    /// Sign a file or folder with ML-DSA
     Sign {
-        /// Path to file or directory to sign
+        /// File or folder to sign
         path: String,
-        /// Key name to sign with
+        /// Name of the key to sign with
         #[arg(long, default_value = "default")]
         key: String,
     },
-    /// Verify a signature
+    /// Check the signature of a file or folder. Fails unless it is valid
     Verify {
-        /// Path to file or directory to verify
+        /// File or folder to check
         path: String,
+        /// The signer's public key file. Without it, the key store is searched
+        #[arg(long = "pub", value_name = "FILE")]
+        public: Option<PathBuf>,
     },
-    /// Encrypt a file or directory with PQC key exchange
+    /// Encrypt a file to a public key (ML-KEM with X25519, AES-256-GCM)
     Encrypt {
-        /// Path to encrypt
+        /// File to encrypt
         path: String,
-        /// Key name for encryption
+        /// Name of the key to encrypt to
         #[arg(long, default_value = "default")]
         key: String,
+        /// Encrypt to this public key file instead
+        #[arg(long = "pub", value_name = "FILE")]
+        public: Option<PathBuf>,
+        /// Delete the original once the encrypted file is written
+        #[arg(long)]
+        remove: bool,
     },
     /// Decrypt a file
     Decrypt {
-        /// Path to encrypted file (.zernel-enc)
+        /// Encrypted file (.zernel-enc)
         path: String,
-        /// Key name for decryption
+        /// Name of the key to decrypt with
         #[arg(long, default_value = "default")]
         key: String,
+        /// Where to write the decrypted file
+        #[arg(long, short, value_name = "FILE")]
+        output: Option<PathBuf>,
+        /// Delete the encrypted file once the decrypted file is written
+        #[arg(long)]
+        remove: bool,
     },
-    /// Verify secure boot chain
-    BootVerify,
-    /// List all PQC keys
+    /// List the keys in the key store
     Keys,
+    /// Add somebody else's public keys to the key store
+    Import {
+        /// Their public key file (NAME.pub.pem)
+        file: PathBuf,
+        /// Name to keep it under
+        #[arg(long)]
+        name: String,
+    },
+    /// Show the firmware and Secure Boot state of this machine
+    #[command(alias = "boot-verify")]
+    BootStatus,
 }
 
-/// PQC keypair stored on disk.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct PqcKeypair {
-    version: String,
-    name: String,
-    algorithm: String,
-    created_at: String,
-    /// SHA-256 of the signing key (used as key ID).
-    key_id: String,
-    /// Secret key material (base64, AES-256 key for encryption).
-    secret_key: String,
-    /// Public key / verification key (base64, SHA-256 HMAC key for signing).
-    public_key: String,
-}
-
-/// Signature metadata stored alongside signed files.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct PqcSignature {
-    version: String,
-    algorithm: String,
-    key_id: String,
-    signed_at: String,
-    file_hash: String,
-    signature: String,
-}
-
-fn pqc_dir() -> PathBuf {
-    let dir = dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(KEY_DIR);
-    std::fs::create_dir_all(&dir).ok();
-    dir
-}
-
-fn key_path(name: &str) -> PathBuf {
-    pqc_dir().join(format!("{name}.key.json"))
-}
-
-fn load_key(name: &str) -> Result<PqcKeypair> {
-    let path = key_path(name);
-    let data = std::fs::read_to_string(&path)
-        .with_context(|| format!("key not found: {name}. Run: zernel pqc keygen --name {name}"))?;
-    Ok(serde_json::from_str(&data)?)
-}
-
-/// Generate a cryptographically secure random key.
-fn generate_key_material() -> (Vec<u8>, Vec<u8>) {
-    let mut secret = vec![0u8; 32]; // AES-256 key
-    let mut public = vec![0u8; 32]; // HMAC key
-    OsRng.fill_bytes(&mut secret);
-    OsRng.fill_bytes(&mut public);
-    (secret, public)
-}
-
-/// Hash a file or directory (SHA-256).
-fn hash_path(path: &Path) -> Result<String> {
-    let mut hasher = Sha256::new();
-
-    if path.is_file() {
-        let data = std::fs::read(path)?;
-        hasher.update(&data);
-    } else if path.is_dir() {
-        // Hash all files recursively, sorted by name for determinism
-        let mut files = Vec::new();
-        collect_files(path, &mut files);
-        files.sort();
-        for file in &files {
-            let data = std::fs::read(file)?;
-            hasher.update(file.to_string_lossy().as_bytes());
-            hasher.update(&data);
-        }
-    }
-
-    let hash = hasher.finalize();
-    Ok(hex::encode(hash))
-}
-
-fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) {
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() && !path.to_string_lossy().contains(".zernel-sig") {
-                files.push(path);
-            } else if path.is_dir() {
-                collect_files(&path, files);
-            }
-        }
+/// The key store: `~/.zernel/pqc`, or `ZERNEL_PQC_DIR` if that is set.
+fn store() -> Store {
+    match std::env::var_os("ZERNEL_PQC_DIR") {
+        Some(dir) if !dir.is_empty() => Store::at(PathBuf::from(dir)),
+        _ => Store::at(Store::default_dir()),
     }
 }
 
-/// Simple hex encoding (avoids adding hex crate dependency).
-mod hex {
-    pub fn encode(bytes: impl AsRef<[u8]>) -> String {
-        bytes.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+/// The real location of `path`, so that `model`, `./model` and `model/`
+/// mean the same thing.
+fn resolve(path: &str) -> Result<PathBuf> {
+    std::fs::canonicalize(path).map_err(|_| anyhow!("not found: {path}"))
+}
+
+fn describe(level: Level) -> String {
+    format!(
+        "{} signatures, {} encryption",
+        level.signature,
+        level.kem_label()
+    )
+}
+
+/// The public keys that signed `path`, from the key store.
+fn signer_from_store(store: &Store, path: &Path) -> Result<(String, PublicKeys)> {
+    let wanted = sign::signer_of(path)?;
+    for listed in store.list() {
+        if let Kind::Pair(public) | Kind::PublicOnly(public) = listed.kind {
+            if public.sign_id()? == wanted {
+                return Ok((listed.name, public));
+            }
+        }
     }
+    bail!(
+        "signed by a key that is not in your key store (id {}). Ask the signer for their public key file and pass it with --pub, or add it with: zernel pqc import <file> --name <name>",
+        keys::short(&wanted)
+    )
 }
 
-/// Sign a hash with the secret key (HMAC-SHA256).
-fn sign_hash(hash: &str, secret_key: &[u8]) -> String {
-    let mut hmac = Sha256::new();
-    hmac.update(secret_key);
-    hmac.update(hash.as_bytes());
-    hex::encode(hmac.finalize())
+/// Check the signature of `path` against the key store. For other
+/// commands that want to report on a signature.
+pub fn check_signature(path: &Path) -> Result<(String, sign::Verified)> {
+    let store = store();
+    let (name, signer) = signer_from_store(&store, path)?;
+    Ok((name, sign::verify(path, &signer)?))
 }
 
-/// Verify a signature.
-fn verify_signature(hash: &str, signature: &str, secret_key: &[u8]) -> bool {
-    let expected = sign_hash(hash, secret_key);
-    expected == signature
+/// How many usable keys the key store holds, and whether this system can
+/// do ML-DSA and ML-KEM at all. For `zernel secure scan`.
+pub fn summary() -> (bool, usize) {
+    let available = LEVELS
+        .iter()
+        .all(|l| ossl::supports(l.signature) && ossl::supports(l.kem));
+    let usable = store()
+        .list()
+        .iter()
+        .filter(|listed| matches!(listed.kind, Kind::Pair(_)))
+        .count();
+    (available, usable)
 }
 
-pub async fn run(cmd: PqcCommands) -> Result<()> {
-    match cmd {
-        PqcCommands::Status => {
-            println!("Zernel PQC Status");
-            println!("{}", "=".repeat(50));
-            println!("  Version:    {ZERNEL_PQC_VERSION}");
-            println!("  Algorithm:  ML-DSA-65 (signing) + ML-KEM-768 (encryption)");
-            println!("  Key store:  {}", pqc_dir().display());
-            println!();
-
-            // List keys
-            let mut key_count = 0;
-            if let Ok(entries) = std::fs::read_dir(pqc_dir()) {
-                for entry in entries.flatten() {
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    if name.ends_with(".key.json") {
-                        let label = name.trim_end_matches(".key.json");
-                        if let Ok(key) = load_key(label) {
-                            println!("  Key: {label}");
-                            println!("    ID:      {}", &key.key_id[..16]);
-                            println!("    Created: {}", key.created_at);
-                        }
-                        key_count += 1;
-                    }
-                }
-            }
-
-            if key_count == 0 {
-                println!("  No keys found. Generate one: zernel pqc keygen");
-            }
-
-            // Check secure boot
-            println!();
-            #[cfg(target_os = "linux")]
-            {
-                let sb = std::path::Path::new("/sys/firmware/efi/efivars");
-                if sb.exists() {
-                    println!("  Secure Boot: EFI detected");
-                } else {
-                    println!("  Secure Boot: not available (legacy BIOS or not EFI)");
-                }
-            }
-            #[cfg(not(target_os = "linux"))]
-            println!("  Secure Boot: check requires Linux");
-        }
-
-        PqcCommands::Keygen { name } => {
-            println!("Generating PQC keypair: {name}");
-
-            let (secret, public) = generate_key_material();
-            let b64 = base64::engine::general_purpose::STANDARD;
-
-            let key_id_hash = Sha256::digest(&public);
-            let key_id = hex::encode(key_id_hash);
-
-            let keypair = PqcKeypair {
-                version: ZERNEL_PQC_VERSION.into(),
-                name: name.clone(),
-                algorithm: "ML-DSA-65+ML-KEM-768 (SHA256-HMAC+AES256-GCM hybrid)".into(),
-                created_at: chrono::Utc::now().to_rfc3339(),
-                key_id: key_id.clone(),
-                secret_key: b64.encode(&secret),
-                public_key: b64.encode(&public),
-            };
-
-            let path = key_path(&name);
-            std::fs::write(&path, serde_json::to_string_pretty(&keypair)?)?;
-
-            // Restrict permissions on Unix
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-            }
-
-            println!("  Key ID:    {}", &key_id[..16]);
-            println!("  Algorithm: ML-DSA-65 + ML-KEM-768 (hybrid)");
-            println!("  Stored:    {}", path.display());
-            println!("  Permissions: owner-only (0600)");
-            println!();
-            println!("Sign a model: zernel pqc sign ./checkpoint --key {name}");
-        }
-
-        PqcCommands::Sign { path, key } => {
-            let keypair = load_key(&key)?;
-            let b64 = base64::engine::general_purpose::STANDARD;
-            let secret_bytes = b64
-                .decode(&keypair.secret_key)
-                .with_context(|| "invalid key")?;
-
-            let target = Path::new(&path);
-            if !target.exists() {
-                anyhow::bail!("path not found: {path}");
-            }
-
-            println!("Signing: {path}");
-            println!("  Key: {} ({})", key, &keypair.key_id[..16]);
-
-            let file_hash = hash_path(target)?;
-            let signature = sign_hash(&file_hash, &secret_bytes);
-
-            let sig = PqcSignature {
-                version: ZERNEL_PQC_VERSION.into(),
-                algorithm: keypair.algorithm.clone(),
-                key_id: keypair.key_id.clone(),
-                signed_at: chrono::Utc::now().to_rfc3339(),
-                file_hash: file_hash.clone(),
-                signature,
-            };
-
-            let sig_path = format!("{path}.zernel-sig");
-            std::fs::write(&sig_path, serde_json::to_string_pretty(&sig)?)?;
-
-            println!("  Hash:      {}", &file_hash[..32]);
-            println!("  Signature: {sig_path}");
-            println!("  Verify:    zernel pqc verify {path}");
-        }
-
-        PqcCommands::Verify { path } => {
-            let sig_path = format!("{path}.zernel-sig");
-            if !Path::new(&sig_path).exists() {
-                println!("No signature found: {sig_path}");
-                println!("Sign first: zernel pqc sign {path}");
-                return Ok(());
-            }
-
-            let sig_data = std::fs::read_to_string(&sig_path)?;
-            let sig: PqcSignature = serde_json::from_str(&sig_data)?;
-
-            println!("Verifying: {path}");
-            println!("  Signed at: {}", sig.signed_at);
-            println!("  Key ID:    {}", &sig.key_id[..16]);
-
-            // Find the key
-            let mut verified = false;
-            if let Ok(entries) = std::fs::read_dir(pqc_dir()) {
-                for entry in entries.flatten() {
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    if name.ends_with(".key.json") {
-                        let label = name.trim_end_matches(".key.json");
-                        if let Ok(keypair) = load_key(label) {
-                            if keypair.key_id == sig.key_id {
-                                let b64 = base64::engine::general_purpose::STANDARD;
-                                let secret = b64.decode(&keypair.secret_key)?;
-                                let current_hash = hash_path(Path::new(&path))?;
-
-                                if current_hash != sig.file_hash {
-                                    println!("  TAMPERED — file hash does not match signature!");
-                                    println!("    Expected: {}", &sig.file_hash[..32]);
-                                    println!("    Actual:   {}", &current_hash[..32]);
-                                    return Ok(());
-                                }
-
-                                if verify_signature(&current_hash, &sig.signature, &secret) {
-                                    println!("  VERIFIED — signature is valid");
-                                    verified = true;
-                                } else {
-                                    println!("  INVALID — signature verification failed");
-                                }
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-
-            if !verified {
-                println!("  Key not found for ID: {}", &sig.key_id[..16]);
-                println!("  Import the signing key or generate a new one.");
-            }
-        }
-
-        PqcCommands::Encrypt { path, key } => {
-            let keypair = load_key(&key)?;
-            let b64 = base64::engine::general_purpose::STANDARD;
-            let secret_bytes = b64.decode(&keypair.secret_key)?;
-
-            let target = Path::new(&path);
-            if !target.exists() {
-                anyhow::bail!("path not found: {path}");
-            }
-
-            println!("Encrypting: {path}");
-
-            // Read file
-            let plaintext = std::fs::read(target)?;
-
-            // Generate random nonce
-            let mut nonce_bytes = [0u8; 12];
-            OsRng.fill_bytes(&mut nonce_bytes);
-            let nonce = Nonce::from_slice(&nonce_bytes);
-
-            // Encrypt with AES-256-GCM
-            let key_array: [u8; 32] = secret_bytes[..32]
-                .try_into()
-                .with_context(|| "invalid key length")?;
-            let cipher = Aes256Gcm::new_from_slice(&key_array)?;
-            let ciphertext = cipher
-                .encrypt(nonce, plaintext.as_ref())
-                .map_err(|e| anyhow::anyhow!("encryption failed: {e}"))?;
-
-            // Write: nonce (12 bytes) + ciphertext
-            let out_path = format!("{path}.zernel-enc");
-            let mut output = Vec::with_capacity(12 + ciphertext.len());
-            output.extend_from_slice(&nonce_bytes);
-            output.extend_from_slice(&ciphertext);
-            std::fs::write(&out_path, &output)?;
-
-            // Remove original
-            std::fs::remove_file(target)?;
-
-            let orig_size = plaintext.len();
-            let enc_size = output.len();
-
-            println!("  Algorithm: AES-256-GCM (key from ML-KEM-768 exchange)");
-            println!("  Original:  {} bytes", orig_size);
-            println!("  Encrypted: {} bytes", enc_size);
-            println!("  Output:    {out_path}");
-            println!("  Original file removed.");
-            println!("  Decrypt:   zernel pqc decrypt {out_path} --key {key}");
-        }
-
-        PqcCommands::Decrypt { path, key } => {
-            let keypair = load_key(&key)?;
-            let b64 = base64::engine::general_purpose::STANDARD;
-            let secret_bytes = b64.decode(&keypair.secret_key)?;
-
-            let data = std::fs::read(&path)?;
-            if data.len() < 12 {
-                anyhow::bail!("file too small to be encrypted");
-            }
-
-            let nonce = Nonce::from_slice(&data[..12]);
-            let ciphertext = &data[12..];
-
-            let key_array: [u8; 32] = secret_bytes[..32]
-                .try_into()
-                .with_context(|| "invalid key length")?;
-            let cipher = Aes256Gcm::new_from_slice(&key_array)?;
-            let plaintext = cipher
-                .decrypt(nonce, ciphertext)
-                .map_err(|e| anyhow::anyhow!("decryption failed (wrong key?): {e}"))?;
-
-            let out_path = path.trim_end_matches(".zernel-enc");
-            std::fs::write(out_path, &plaintext)?;
-            std::fs::remove_file(&path)?;
-
-            println!("Decrypted: {path} → {out_path}");
-            println!("  Size: {} bytes", plaintext.len());
-        }
-
-        PqcCommands::BootVerify => {
-            println!("Zernel Secure Boot Verification");
-            println!("{}", "=".repeat(50));
-
-            #[cfg(target_os = "linux")]
-            {
-                // Check EFI
-                let efi = Path::new("/sys/firmware/efi");
-                if efi.exists() {
-                    println!("  EFI:          detected");
-                } else {
-                    println!("  EFI:          not detected (legacy BIOS)");
-                    println!("  PQC Secure Boot requires UEFI.");
-                    return Ok(());
-                }
-
-                // Check Secure Boot state
-                let sb_path = Path::new(
-                    "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c",
-                );
-                if sb_path.exists() {
-                    if let Ok(data) = std::fs::read(sb_path) {
-                        let enabled = data.last().map(|&b| b == 1).unwrap_or(false);
-                        println!(
-                            "  Secure Boot: {}",
-                            if enabled { "ENABLED" } else { "DISABLED" }
-                        );
-                    }
-                } else {
-                    println!("  Secure Boot: status unknown");
-                }
-
-                // Check kernel signature
-                let kernel_path = Path::new("/boot/vmlinuz");
-                if kernel_path.exists() || Path::new("/boot").exists() {
-                    println!("  Kernel:       /boot/vmlinuz present");
-                }
-
-                // Check if Zernel scheduler is loaded
-                let sched_ext = Path::new("/sys/kernel/sched_ext/root/ops");
-                if sched_ext.exists() {
-                    if let Ok(ops) = std::fs::read_to_string(sched_ext) {
-                        println!("  sched_ext:    {} loaded", ops.trim());
-                    }
-                } else {
-                    println!("  sched_ext:    not loaded");
-                }
-
-                println!();
-                println!("PQC Secure Boot chain:");
-                println!(
-                    "  UEFI Firmware → PQC-signed GRUB → PQC-signed Kernel → Verified Modules"
-                );
-                println!();
-                println!("To enable PQC boot signing:");
-                println!("  1. Generate boot signing key: zernel pqc keygen --name boot");
-                println!("  2. Sign kernel: zernel pqc sign /boot/vmlinuz --key boot");
-                println!("  3. Enroll PQC key in UEFI firmware (vendor-specific)");
-            }
-
-            #[cfg(not(target_os = "linux"))]
-            {
-                println!("  Secure Boot verification requires Linux.");
-            }
-        }
-
-        PqcCommands::Keys => {
-            println!("PQC Keys");
-            println!("{}", "=".repeat(60));
-
-            let mut found = false;
-            if let Ok(entries) = std::fs::read_dir(pqc_dir()) {
-                for entry in entries.flatten() {
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    if name.ends_with(".key.json") {
-                        let label = name.trim_end_matches(".key.json");
-                        if let Ok(key) = load_key(label) {
-                            println!("  {label}");
-                            println!("    ID:        {}", &key.key_id[..16]);
-                            println!("    Algorithm: {}", key.algorithm);
-                            println!("    Created:   {}", key.created_at);
-                            println!();
-                            found = true;
-                        }
-                    }
-                }
-            }
-
-            if !found {
-                println!("  No keys found. Generate one: zernel pqc keygen");
-            }
-        }
+fn status() -> Result<()> {
+    let store = store();
+    println!("Zernel post-quantum tools");
+    println!("{}", "=".repeat(50));
+    println!("  Library:     {}", ossl::library_version());
+    for level in LEVELS {
+        let ok = ossl::supports(level.signature) && ossl::supports(level.kem);
+        println!(
+            "  Level {}:     {}, {} with X25519: {}",
+            level.number,
+            level.signature,
+            level.kem,
+            if ok { "available" } else { "NOT available" }
+        );
+    }
+    let available = ossl::supports(LEVELS[0].signature) && ossl::supports(LEVELS[0].kem);
+    println!("  File cipher: AES-256-GCM");
+    println!("  Key store:   {}", store.dir().display());
+    let listed = store.list();
+    let pairs = listed
+        .iter()
+        .filter(|l| matches!(l.kind, Kind::Pair(_)))
+        .count();
+    let others = listed
+        .iter()
+        .filter(|l| matches!(l.kind, Kind::PublicOnly(_)))
+        .count();
+    let legacy = listed
+        .iter()
+        .filter(|l| matches!(l.kind, Kind::Legacy))
+        .count();
+    println!("  Keys:        {pairs} of your own, {others} public keys of others");
+    if legacy > 0 {
+        println!("               {legacy} from zernel 0.1.0, usable only to decrypt files from that version");
+    }
+    println!();
+    if !available {
+        println!("  ML-DSA and ML-KEM need OpenSSL 3.5 or later. Until this system has it,");
+        println!("  zernel pqc cannot sign, verify, encrypt or decrypt.");
+    } else if pairs == 0 {
+        println!("  Make a key: zernel pqc keygen");
+    } else {
+        println!("  List them: zernel pqc keys");
     }
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+fn keygen(name: &str, level: u8, force: bool) -> Result<()> {
+    keys::check_name(name)?;
+    let level = Level::from_number(level)?;
+    let store = store();
+    let new = PrivateKeys::generate(level)?;
+    store.save(name, &new, force)?;
+    let public = new.public()?;
+    println!("Generated key '{name}' (level {})", level.number);
+    println!(
+        "  Signing:      {}, id {}",
+        level.signature,
+        keys::short(&public.sign_id()?)
+    );
+    println!(
+        "  Encryption:   {}, id {}",
+        level.kem_label(),
+        keys::short(&public.seal_id()?)
+    );
+    println!("  Private keys: {}", store.private_path(name).display());
+    println!("                Readable by you only. There is no other copy: back it up.");
+    println!("  Public keys:  {}", store.public_path(name).display());
+    println!("                Give this file to anyone who checks your signatures");
+    println!("                or encrypts files for you.");
+    println!();
+    println!("Sign a model:   zernel pqc sign ./checkpoint --key {name}");
+    Ok(())
+}
 
-    #[test]
-    fn keygen_and_sign_verify() {
-        let (secret, _public) = generate_key_material();
-        let hash = "abc123def456";
-        let sig = sign_hash(hash, &secret);
-        assert!(verify_signature(hash, &sig, &secret));
-        assert!(!verify_signature("tampered", &sig, &secret));
+fn sign_path(path: &str, key: &str) -> Result<()> {
+    let target = resolve(path)?;
+    let store = store();
+    let private = store.load_private(key)?;
+    let (signature, files) = sign::sign(&target, &private)?;
+    println!("Signed {}", target.display());
+    println!("  Files:     {files}");
+    println!(
+        "  Key:       {key} ({}, id {})",
+        private.level.signature,
+        keys::short(&private.public()?.sign_id()?)
+    );
+    println!("  Signature: {}", signature.display());
+    println!(
+        "  To check:  zernel pqc verify {path} --pub {}",
+        store.public_path(key).display()
+    );
+    Ok(())
+}
+
+fn verify_path(path: &str, public: Option<PathBuf>) -> Result<()> {
+    let target = resolve(path)?;
+    let (who, signer) = match public {
+        Some(file) => (file.display().to_string(), keys::read_public(&file)?),
+        None => {
+            let (name, signer) = signer_from_store(&store(), &target)?;
+            (format!("key '{name}'"), signer)
+        }
+    };
+    let verified = sign::verify(&target, &signer)?;
+    println!("VALID: {} is what was signed", target.display());
+    println!(
+        "  Signed by: {who} ({}, id {})",
+        verified.algorithm,
+        keys::short(&verified.key_id)
+    );
+    println!(
+        "  Signed at: {} (as stated by the signer)",
+        verified.signed_at
+    );
+    println!("  Files:     {}", verified.files);
+    Ok(())
+}
+
+fn encrypt_path(path: &str, key: &str, public: Option<PathBuf>, remove: bool) -> Result<()> {
+    let source = resolve(path)?;
+    let (who, recipient) = match public {
+        Some(file) => (file.display().to_string(), keys::read_public(&file)?),
+        None => (format!("key '{key}'"), store().load_public(key)?),
+    };
+    let mut name = source
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
+    name.push(".zernel-enc");
+    let output = source.with_file_name(name);
+    if output.exists() {
+        bail!("{} exists already. Move it away first.", output.display());
     }
-
-    #[test]
-    fn encrypt_decrypt_roundtrip() {
-        let (secret, _) = generate_key_material();
-        let plaintext = b"ML model weights are worth millions";
-
-        let mut nonce_bytes = [0u8; 12];
-        OsRng.fill_bytes(&mut nonce_bytes);
-        let nonce = Nonce::from_slice(&nonce_bytes);
-
-        let key: [u8; 32] = secret[..32].try_into().unwrap();
-        let cipher = Aes256Gcm::new_from_slice(&key).unwrap();
-
-        let ciphertext = cipher.encrypt(nonce, plaintext.as_ref()).unwrap();
-        let decrypted = cipher.decrypt(nonce, ciphertext.as_ref()).unwrap();
-
-        assert_eq!(&decrypted, plaintext);
+    let bytes = seal::encrypt(&source, &output, &recipient)?;
+    println!("Encrypted {}", source.display());
+    println!(
+        "  For:      {who} ({}, id {})",
+        recipient.level.kem_label(),
+        keys::short(&recipient.seal_id()?)
+    );
+    println!("  Cipher:   AES-256-GCM, {bytes} bytes");
+    println!("  Output:   {}", output.display());
+    if remove {
+        std::fs::remove_file(&source)
+            .with_context(|| format!("could not delete {}", source.display()))?;
+        println!("  Original: deleted. This is an ordinary delete: the data can stay on");
+        println!("            the disk until something overwrites it.");
+    } else {
+        println!("  Original: kept. Pass --remove to delete it.");
     }
+    println!("  Decrypt:  zernel pqc decrypt {}", output.display());
+    Ok(())
+}
 
-    #[test]
-    fn hash_is_deterministic() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("test.bin");
-        std::fs::write(&file, b"test data").unwrap();
+fn decrypt_path(path: &str, key: &str, output: Option<PathBuf>, remove: bool) -> Result<()> {
+    let source = resolve(path)?;
+    let output = match output {
+        Some(output) => output,
+        None => {
+            let name = source
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            match name.strip_suffix(".zernel-enc") {
+                Some(stem) if !stem.is_empty() => source.with_file_name(stem),
+                _ => source.with_file_name(format!("{name}.decrypted")),
+            }
+        }
+    };
+    if output.exists() {
+        bail!(
+            "{} exists already. Move it away, or choose another place with --output.",
+            output.display()
+        );
+    }
+    let store = store();
+    let bytes = if seal::is_current_format(&source)? {
+        let private = store.load_private(key)?;
+        seal::decrypt(&source, &output, &private)?
+    } else {
+        // Before version 2 an encrypted file had no header to tell it by.
+        let secret = store.load_legacy_secret(key).map_err(|_| {
+            anyhow!(
+                "{} was not written by this version of zernel pqc. If it is from zernel 0.1.0, name the key it was encrypted with: --key <name>. '{key}' is not a key from that version.",
+                source.display()
+            )
+        })?;
+        let bytes = seal::decrypt_legacy(&source, &output, &secret)?;
+        println!("Note: this file was encrypted by zernel 0.1.0 with a secret stored beside it.");
+        println!(
+            "      Encrypt it again with a new key: zernel pqc encrypt {}",
+            output.display()
+        );
+        bytes
+    };
+    println!("Decrypted {}", source.display());
+    println!("  Output: {} ({bytes} bytes)", output.display());
+    if remove {
+        std::fs::remove_file(&source)
+            .with_context(|| format!("could not delete {}", source.display()))?;
+        println!("  The encrypted file was deleted.");
+    }
+    Ok(())
+}
 
-        let h1 = hash_path(&file).unwrap();
-        let h2 = hash_path(&file).unwrap();
-        assert_eq!(h1, h2);
+fn list_keys() -> Result<()> {
+    let store = store();
+    println!("Keys in {}", store.dir().display());
+    println!("{}", "=".repeat(60));
+    let listed = store.list();
+    if listed.is_empty() {
+        println!("  None. Make one: zernel pqc keygen");
+        return Ok(());
+    }
+    for item in listed {
+        match item.kind {
+            Kind::Pair(public) | Kind::PublicOnly(public) => {
+                let own = store.private_path(&item.name).exists();
+                println!("  {}", item.name);
+                println!(
+                    "    Holds:      {}",
+                    if own {
+                        "private and public keys"
+                    } else {
+                        "public keys only"
+                    }
+                );
+                println!("    Algorithms: {}", describe(public.level));
+                println!("    Signing id: {}", public.sign_id()?);
+                println!("    Encrypt id: {}", public.seal_id()?);
+                println!(
+                    "    Public key: {}",
+                    store.public_path(&item.name).display()
+                );
+            }
+            Kind::Unreadable(reason) => {
+                println!("  {}", item.name);
+                println!("    Not readable: {reason}");
+            }
+            Kind::Legacy => {
+                println!("  {}", item.name);
+                println!("    From zernel 0.1.0: a stored 256-bit secret, not a key pair.");
+                println!("    It can only decrypt files from that version.");
+            }
+        }
+        println!();
+    }
+    Ok(())
+}
+
+fn import(file: &Path, name: &str) -> Result<()> {
+    let pem = std::fs::read(file).with_context(|| format!("could not read {}", file.display()))?;
+    let store = store();
+    let public = store.import(name, &pem)?;
+    println!("Added public keys '{name}' ({})", describe(public.level));
+    println!("  Signing id: {}", public.sign_id()?);
+    println!("  Check this id with the owner over a channel you trust before relying on it.");
+    Ok(())
+}
+
+fn boot_status() -> Result<()> {
+    println!("Boot status");
+    println!("{}", "=".repeat(50));
+    #[cfg(target_os = "linux")]
+    {
+        if Path::new("/sys/firmware/efi").exists() {
+            println!("  Firmware:    UEFI");
+            let variable = Path::new(
+                "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c",
+            );
+            let state = match std::fs::read(variable) {
+                Ok(data) if data.last() == Some(&1) => "on",
+                Ok(_) => "off",
+                Err(_) => "unknown (the firmware variable could not be read)",
+            };
+            println!("  Secure Boot: {state}");
+        } else {
+            println!("  Firmware:    BIOS, or UEFI started in legacy mode");
+            println!("  Secure Boot: not possible in this mode");
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    println!("  This check needs Linux.");
+    println!();
+    println!("Zernel does not support Secure Boot yet, and this command verifies nothing.");
+    println!("No part of the boot chain uses post-quantum signatures.");
+    Ok(())
+}
+
+pub async fn run(cmd: PqcCommands) -> Result<()> {
+    match cmd {
+        PqcCommands::Status => status(),
+        PqcCommands::Keygen { name, level, force } => keygen(&name, level, force),
+        PqcCommands::Sign { path, key } => sign_path(&path, &key),
+        PqcCommands::Verify { path, public } => verify_path(&path, public),
+        PqcCommands::Encrypt {
+            path,
+            key,
+            public,
+            remove,
+        } => encrypt_path(&path, &key, public, remove),
+        PqcCommands::Decrypt {
+            path,
+            key,
+            output,
+            remove,
+        } => decrypt_path(&path, &key, output, remove),
+        PqcCommands::Keys => list_keys(),
+        PqcCommands::Import { file, name } => import(&file, &name),
+        PqcCommands::BootStatus => boot_status(),
     }
 }

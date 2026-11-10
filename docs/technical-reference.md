@@ -23,7 +23,7 @@ Zernel is a complete Linux distribution where the CPU scheduler, memory manager,
 | **Energy per training run** | Baseline | **10-20% less** | Phase-aware GPU power management reduces clocks during idle phases |
 | **Time to first experiment** | Hours (driver setup) | **Minutes** | Pre-installed CUDA, PyTorch, JAX, vLLM, Ollama |
 | **Debugging a slow job** | `nvidia-smi` + guessing | **One command** | `zernel debug why-slow` diagnoses GPU, CPU, I/O, memory |
-| **Model security** | Plaintext on disk | **PQC encrypted** | Quantum-resistant encryption + signatures for model weights |
+| **Model security** | Plaintext on disk | **Signed and encrypted** | ML-DSA signatures; ML-KEM with X25519, then AES-256-GCM. Done by the system's OpenSSL 3.5 |
 
 ---
 
@@ -68,19 +68,23 @@ zernel power carbon           # See your CO2 footprint
 zernel power profile train.py # Profile power during a specific run
 ```
 
-### Quantum-Resistant Model Security
+### Post-Quantum Signatures and Encryption for Models
 
-ML model weights are the most valuable digital assets in the world. Zernel protects them with **post-quantum cryptography**:
+Zernel signs and encrypts model files with the post-quantum algorithms NIST standardized in 2024, ML-DSA (FIPS 204) and ML-KEM (FIPS 203):
 
 ```bash
-zernel pqc keygen --name prod          # Generate ML-KEM + ML-DSA keypair
-zernel pqc sign ./llama-70b --key prod # Sign model (tamper detection)
-zernel pqc encrypt ./llama-70b         # AES-256-GCM encryption at rest
-zernel pqc verify ./llama-70b          # Verify no tampering
-zernel pqc boot-verify                 # Verify secure boot chain
+zernel pqc keygen --name prod            # ML-DSA-65 signing key, ML-KEM-768 and X25519 encryption keys
+zernel pqc sign ./llama-70b --key prod   # One ML-DSA signature over every file in the folder
+zernel pqc verify ./llama-70b            # Fails unless every file is what was signed
+zernel pqc encrypt weights.bin           # ML-KEM with X25519, then AES-256-GCM
+zernel pqc decrypt weights.bin.zernel-enc
 ```
 
-Why this matters: nation-state actors are running "harvest now, decrypt later" campaigns. Model weights transmitted today under RSA/ECDH encryption will be breakable by quantum computers. Zernel's PQC protects your IP against this threat **today**.
+The cryptography is done by OpenSSL 3.5, which the base system ships and keeps patched. Keys and signatures are standard files, so anyone can check a signature with the plain `openssl` command and the signer's public key.
+
+What this is not: there is no post-quantum boot chain, the encrypted file format is Zernel's own and has had no outside review, and nothing here is FIPS validated. [pqc-audit.md](pqc-audit.md) has the details, including what earlier versions claimed.
+
+Why it matters: traffic and files protected today by RSA or elliptic-curve key exchange can be recorded now and decrypted once a large quantum computer exists. ML-KEM is designed to resist that.
 
 ---
 
@@ -225,7 +229,7 @@ sudo ./distro/iso/build-iso.sh --profile desktop
 ```
 +---------------------------------------------------------------------+
 |  LAYER 5: 40+ CLI Tools + Web Dashboard + Plasma Desktop             |
-|  Experiment tracking . Model registry . Job orchestration . PQC      |
+|  Experiment tracking . Model registry . Jobs . Model signing         |
 +---------------------------------------------------------------------+
 |  LAYER 4: eBPF Observability + Smart Power Management                |
 |  GPU memory . CUDA latency . NCCL . DataLoader . Energy tracking     |
@@ -236,8 +240,8 @@ sudo ./distro/iso/build-iso.sh --profile desktop
 |  LAYER 2: Kernel Configuration + sysctl Tuning                       |
 |  Huge pages . RDMA . BBR . No swap . 128MB network buffers           |
 +---------------------------------------------------------------------+
-|  LAYER 1: Linux 6.12+ / NVIDIA Open Drivers / PQC Secure Boot       |
-|  Full CUDA . cuDNN . TensorRT . NCCL . Quantum-resistant boot chain  |
+|  LAYER 1: Linux 6.12+ / NVIDIA Open Drivers / OpenSSL 3.5            |
+|  Full CUDA . cuDNN . TensorRT . NCCL . ML-KEM and ML-DSA built in    |
 +---------------------------------------------------------------------+
 ```
 
@@ -294,7 +298,7 @@ bash scripts/quickstart-wsl.sh
 | **Power management** | Static power limits | Phase-aware dynamic clocks (10-20% savings) |
 | **Data pipeline** | Hope the DataLoader is fast enough | Predictive prefetch (scheduler signals DataLoader) |
 | **NCCL performance** | Best-effort networking | Kernel-level traffic priority for collectives |
-| **Model security** | Plaintext, RSA keys | PQC encryption + quantum-resistant signatures |
+| **Model security** | Plaintext, RSA keys | ML-DSA signatures, ML-KEM with X25519 encryption |
 | **Setup time** | Days (drivers, CUDA, frameworks) | Minutes (pre-installed, pre-validated) |
 | **Experiment tracking** | Install MLflow/W&B separately | Built-in, zero config, works from `zernel run` |
 | **Debugging** | `nvidia-smi` + `htop` + guessing | `zernel debug why-slow` (automated diagnosis) |
@@ -309,7 +313,7 @@ bash scripts/quickstart-wsl.sh
 | ML Scheduler | Rust + BPF C | libbpf-rs, sched_ext |
 | eBPF Daemon | Rust | hyper, tokio-tungstenite |
 | CLI IDE (40+ commands) | Rust | clap, ratatui, rusqlite, nom |
-| PQC Crypto | Rust | sha2, aes-gcm (ML-KEM/ML-DSA compatible) |
+| Signing and encryption | Rust | OpenSSL 3.5 (ML-DSA, ML-KEM, X25519, AES-256-GCM) |
 | Web Dashboard | Rust | axum, htmx, SSE |
 | Plasma Widget | QML | Plasma 6, nvidia-smi integration |
 | Distro Base | Debian stable | Linux 6.12+, NVIDIA CUDA 12.x |
@@ -331,7 +335,7 @@ bash scripts/quickstart-wsl.sh
 - [x] Phase 0-3: Scheduler, eBPF, CLI IDE, kernel config
 - [x] Phase 4: Distro integration, bootable ISO, distributed training
 - [x] Phase 5: Plasma desktop, ML stack, Ollama
-- [x] Phase 6: PQC security, power management, optimization advisor
+- [x] Phase 6: Post-quantum signatures and encryption for model files, power management, optimization advisor
 - [x] Phase 7: 40+ CLI tools (gpu, bench, debug, data, cluster, serve, hub, cost, env)
 - [ ] Phase 8: Production benchmarks on A100/H100 clusters
 - [ ] Phase 9: Enterprise dashboard, multi-tenant billing, SSO
@@ -341,6 +345,6 @@ bash scripts/quickstart-wsl.sh
 
 <p align="center">
   <strong>Zernel</strong> -- The OS that ML infrastructure engineers wish existed.<br>
-  <em>Faster training. Lower energy costs. Quantum-secure models. Zero code changes.</em><br><br>
+  <em>Faster training. Lower energy costs. Signed and encrypted models. Zero code changes.</em><br><br>
   Copyright &copy; 2026 <a href="https://dyber.org">Dyber, Inc.</a>
 </p>

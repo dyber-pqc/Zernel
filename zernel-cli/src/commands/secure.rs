@@ -159,18 +159,22 @@ pub async fn run(cmd: SecureCommands) -> Result<()> {
                 issues += 1;
             }
 
-            // Check PQC keys
+            // Whether this system can do ML-DSA and ML-KEM, and whether keys exist
             println!();
-            println!("[7/8] Post-Quantum Cryptography");
-            let pqc_dir = crate::experiments::tracker::zernel_dir().join("pqc");
-            let has_keys = pqc_dir.exists()
-                && std::fs::read_dir(&pqc_dir)
-                    .map(|entries| entries.flatten().count() > 0)
-                    .unwrap_or(false);
-            if has_keys {
-                println!("  OK: PQC keys configured");
+            println!("[7/8] Post-Quantum Signatures and Encryption");
+            let (available, keys) = crate::commands::pqc::summary();
+            if available {
+                println!("  OK: ML-DSA and ML-KEM are available");
             } else {
-                println!("  INFO: No PQC keys — generate with: zernel pqc keygen");
+                println!(
+                    "  WARN: ML-DSA and ML-KEM are not available: they need OpenSSL 3.5 or later"
+                );
+                issues += 1;
+            }
+            if keys > 0 {
+                println!("  OK: keys of your own in the key store: {keys}");
+            } else {
+                println!("  INFO: No keys yet. Make one with: zernel pqc keygen");
             }
 
             // Check kernel tuning

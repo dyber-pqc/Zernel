@@ -8,7 +8,8 @@
 
 | Tool | Version | Purpose |
 |------|---------|---------|
-| Rust | 1.75+ stable | Build all Zernel crates |
+| Rust | 1.80+ stable | Build all Zernel crates |
+| OpenSSL, with `libssl-dev` and `pkg-config` | 3.0+ to build and run; 3.5+ for `zernel pqc` | Signatures and encryption. Zernel itself ships 3.5 |
 | Python | 3.10+ | ML framework stack |
 | Git | 2.x+ | Version control, experiment tracking |
 

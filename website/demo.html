@@ -113,13 +113,17 @@ const lines = [
     { type: 'output', text: '', delay: 400 },
 
     { type: 'prompt', text: '$ zernel pqc keygen --name prod', delay: 800 },
-    { type: 'success', text: '  Key ID:    a7f3bc21e9d04f82', delay: 200 },
-    { type: 'output', text: '  Algorithm: ML-DSA-65 + ML-KEM-768 (hybrid)', delay: 100 },
+    { type: 'success', text: "Generated key 'prod' (level 3)", delay: 200 },
+    { type: 'output', text: '  Signing:      ML-DSA-65, id 37ad36f74a21735b', delay: 100 },
+    { type: 'output', text: '  Encryption:   X25519+ML-KEM-768, id 8ba631e2919282e5', delay: 100 },
     { type: 'output', text: '', delay: 200 },
 
     { type: 'prompt', text: '$ zernel pqc sign ./model --key prod', delay: 600 },
-    { type: 'success', text: '  Signature: ./model.zernel-sig', delay: 200 },
-    { type: 'info', text: '  Model weights are now quantum-resistant signed ✓', delay: 200 },
+    { type: 'success', text: '  Signature: /home/you/model.zernel-sig', delay: 200 },
+    { type: 'output', text: '', delay: 200 },
+
+    { type: 'prompt', text: '$ zernel pqc verify ./model', delay: 600 },
+    { type: 'info', text: 'VALID: /home/you/model is what was signed', delay: 200 },
     { type: 'output', text: '', delay: 400 },
 
     { type: 'prompt', text: '$ zernel power carbon', delay: 800 },

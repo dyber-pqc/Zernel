@@ -4,6 +4,7 @@
 
 mod commands;
 mod experiments;
+mod pqc;
 mod telemetry;
 pub mod validation;
 mod zql;
@@ -121,13 +122,13 @@ enum Commands {
     /// GPU fleet management — cost attribution, idle detection, capacity planning
     #[command(subcommand)]
     Fleet(commands::fleet::FleetCommands),
-    /// Compliance audit trail — lineage, provenance, HIPAA/SOC2 exports
+    /// Experiment history, lineage and signature checks for audits
     #[command(subcommand)]
     Audit(commands::audit::AuditCommands),
     /// Developer onboarding — one-command setup, env sync, sharing
     #[command(subcommand)]
     Onboard(commands::onboard::OnboardCommands),
-    /// Post-Quantum Cryptography — sign, verify, encrypt, decrypt
+    /// Post-quantum signatures and encryption for files (ML-DSA, ML-KEM)
     #[command(subcommand)]
     Pqc(commands::pqc::PqcCommands),
     /// GPU cost tracking — summary, budget, report

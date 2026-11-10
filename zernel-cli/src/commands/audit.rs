@@ -1,9 +1,11 @@
 // Copyright (C) 2026 Dyber, Inc. — Proprietary
 
-//! zernel audit — Compliance audit trail and data lineage
+//! zernel audit: experiment history, lineage and signature checks
 //!
-//! Provides immutable training logs, data lineage tracking,
-//! model provenance chain, and HIPAA/SOC2 audit exports.
+//! Shows what Zernel recorded about an experiment or a model and exports
+//! the experiment history. It collects evidence for an audit. It does not
+//! produce compliance reports, and the history is an ordinary SQLite file
+//! that nothing protects from being changed.
 
 use anyhow::Result;
 use clap::Subcommand;
@@ -15,9 +17,9 @@ pub enum AuditCommands {
         /// Experiment or model ID
         id: String,
     },
-    /// Export audit log for compliance (HIPAA, SOC2, ISO 27001)
+    /// Export the experiment history
     Export {
-        /// Export format (json, csv, pdf)
+        /// Export format (json, csv)
         #[arg(long, default_value = "json")]
         format: String,
         /// Output file
@@ -34,9 +36,9 @@ pub enum AuditCommands {
         /// Model name:tag or experiment ID
         id: String,
     },
-    /// Generate compliance report
+    /// List the evidence Zernel can give an auditor
     Report {
-        /// Standard (hipaa, soc2, iso27001, gdpr)
+        /// The standard the audit is for. Only used as a heading
         #[arg(long, default_value = "soc2")]
         standard: String,
     },
@@ -71,18 +73,7 @@ pub async fn run(cmd: AuditCommands) -> Result<()> {
                         println!("  Duration:   {d:.1}s");
                     }
 
-                    // Check for PQC signature
-                    let sig_path = crate::experiments::tracker::zernel_dir()
-                        .join("experiments")
-                        .join(&id)
-                        .join("output.log.zernel-sig");
-                    if sig_path.exists() {
-                        println!("  PQC signed: YES");
-                    } else {
-                        println!("  PQC signed: no (sign with: zernel pqc sign <path>)");
-                    }
-
-                    // Check for log file
+                    // The log, and whether its ML-DSA signature is valid
                     let log_path = crate::experiments::tracker::zernel_dir()
                         .join("experiments")
                         .join(&id)
@@ -90,6 +81,7 @@ pub async fn run(cmd: AuditCommands) -> Result<()> {
                     if log_path.exists() {
                         let size = std::fs::metadata(&log_path).map(|m| m.len()).unwrap_or(0);
                         println!("  Log:        {} bytes", size);
+                        println!("  Signature:  {}", describe_signature(&log_path));
                     }
 
                     return Ok(());
@@ -220,71 +212,52 @@ pub async fn run(cmd: AuditCommands) -> Result<()> {
             println!("  Full lineage tracking requires:");
             println!("  1. zernel run train.py  (records script + git commit)");
             println!("  2. zernel model save    (links model to experiment)");
-            println!("  3. zernel pqc sign      (cryptographic provenance)");
+            println!("  3. zernel pqc sign      (ML-DSA signature of the model)");
         }
 
         AuditCommands::Provenance { id } => {
             println!("Model Provenance: {id}");
             println!("{}", "=".repeat(60));
             println!();
-            println!("  Provenance chain:");
-            println!("    1. Training data → (hash recorded at zernel run)");
-            println!("    2. Training script → (git commit recorded)");
-            println!("    3. Environment → (zernel env snapshot)");
-            println!("    4. Model checkpoint → (zernel model save)");
-            println!("    5. PQC signature → (zernel pqc sign)");
+            println!("  This command does not check anything yet. A provenance record is");
+            println!("  made of what these commands write:");
+            println!("    1. Training script and git commit: zernel run");
+            println!("    2. Environment: zernel env snapshot");
+            println!("    3. Model checkpoint: zernel model save");
+            println!("    4. ML-DSA signature of the checkpoint: zernel pqc sign");
             println!();
-            println!("  Verify: zernel pqc verify <model-path>");
+            println!("  To check a signature: zernel pqc verify <model-path>");
         }
 
         AuditCommands::Report { standard } => {
-            println!("Compliance Report: {}", standard.to_uppercase());
+            // This used to print a fixed text headed "Compliance Report",
+            // with controls Zernel does not have. See docs/pqc-audit.md.
+            println!("Evidence for an audit ({})", standard.to_uppercase());
             println!("{}", "=".repeat(60));
             println!();
-
-            match standard.as_str() {
-                "soc2" => {
-                    println!("SOC 2 Type II Compliance Report");
-                    println!();
-                    println!("  CC6.1 - Logical Access Controls:");
-                    println!("    - PQC keypair authentication for model access");
-                    println!("    - GPU locking prevents unauthorized GPU usage");
-                    println!();
-                    println!("  CC6.6 - Encryption:");
-                    println!("    - AES-256-GCM encryption for model weights at rest");
-                    println!("    - ML-KEM-768 compatible key exchange (post-quantum)");
-                    println!();
-                    println!("  CC7.2 - Monitoring:");
-                    println!("    - eBPF observability (GPU memory, CUDA, NCCL)");
-                    println!("    - Prometheus metrics + WebSocket telemetry");
-                    println!();
-                    println!("  CC8.1 - Change Management:");
-                    println!("    - Git commit tracking for all experiments");
-                    println!("    - Immutable experiment audit trail in SQLite");
-                    println!("    - PQC signatures for model provenance");
-                }
-                "hipaa" => {
-                    println!("HIPAA Compliance Controls");
-                    println!();
-                    println!("  164.312(a) - Access Control:");
-                    println!("    - PQC encrypted model storage");
-                    println!("    - GPU reservation with zernel gpu lock");
-                    println!();
-                    println!("  164.312(e) - Transmission Security:");
-                    println!("    - NCCL traffic priority with DSCP marking");
-                    println!("    - PQC-compatible key exchange for data in transit");
-                    println!();
-                    println!("  164.312(b) - Audit Controls:");
-                    println!("    - Immutable experiment logs");
-                    println!("    - Data lineage tracking");
-                    println!("    - Export: zernel audit export --format json");
-                }
-                other => {
-                    println!("  Standard '{other}' — generate with: zernel audit report --standard {other}");
-                    println!("  Supported: soc2, hipaa, iso27001, gdpr");
-                }
-            }
+            println!("  Zernel does not produce compliance reports. Whether a standard is");
+            println!("  met is for an auditor to decide. These commands give an auditor");
+            println!("  what Zernel has recorded or can measure:");
+            println!();
+            println!("    zernel audit export --format json   the experiment history");
+            println!("    zernel audit trail <experiment>     one experiment, and whether");
+            println!("                                        the signature of its log is valid");
+            println!("    zernel pqc verify <model>           whether a model is what was signed");
+            println!("    zernel pqc status                   the algorithms this system provides");
+            println!("    zernel secure scan                  the hardening state of this machine");
         }
     }
     Ok(())
+}
+
+/// One line on the ML-DSA signature of `path`: valid and by which key,
+/// not valid and why, or none.
+fn describe_signature(path: &std::path::Path) -> String {
+    if !crate::pqc::sign::signature_path(path).exists() {
+        return format!("none (sign with: zernel pqc sign {})", path.display());
+    }
+    match crate::commands::pqc::check_signature(path) {
+        Ok((name, verified)) => format!("valid, {} by key '{name}'", verified.algorithm),
+        Err(error) => format!("NOT valid: {error}"),
+    }
 }
