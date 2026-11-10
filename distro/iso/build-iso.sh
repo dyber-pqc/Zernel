@@ -228,6 +228,18 @@ if [ "$PROFILE" = "desktop" ]; then
     chmod +x config/hooks/live/03-plasma-setup.hook.chroot
 fi
 
+# Disk installer (distro/installer): the script, the package lists it reads
+# and the Zernel packages built above, which it installs on the target so
+# an installed system matches this image. It is zernel-disk-install because
+# zernel-install is the ML tools wrapper.
+INSTALLER_DIR=config/includes.chroot/opt/zernel/installer
+mkdir -p "$INSTALLER_DIR/packages" "$INSTALLER_DIR/debs"
+cp "$REPO_ROOT/distro/installer/zernel-disk-install.sh" config/includes.chroot/usr/local/bin/zernel-disk-install
+chmod +x config/includes.chroot/usr/local/bin/zernel-disk-install
+cp "$REPO_ROOT"/distro/packages/*.list "$INSTALLER_DIR/packages/"
+cp config/packages.chroot/*.deb "$INSTALLER_DIR/debs/"
+cp "$REPO_ROOT/distro/installer/live-packages.list" config/package-lists/installer.list.chroot
+
 # ============================================================
 # Step 6: Add sysctl configuration
 # ============================================================

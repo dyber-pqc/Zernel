@@ -1,0 +1,17 @@
+# Zernel Disk Installer: tools the live image needs
+# Copyright (C) 2026 Dyber, Inc.
+#
+# distro/iso/build-iso.sh adds this list to every ISO, so that
+# zernel-disk-install (distro/installer/zernel-disk-install.sh) can run
+# from the live session without installing anything first.
+
+# Base system download, with the keyring that verifies it
+debootstrap
+debian-archive-keyring
+gpgv
+wget
+
+# Partitioning and file systems
+parted
+dosfstools
+e2fsprogs
