@@ -1,0 +1,18 @@
+{
+    "KPackageStructure": "KWin/WindowSwitcher",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Email": "engineering@dyber.org",
+                "Name": "Dyber, Inc."
+            }
+        ],
+        "Description": "A grid of window thumbnails, with titles shown as Program: Document",
+        "Icon": "preferences-system-windows-switcher-thumbnail-grid",
+        "Id": "org.dyber.zernel.switcher",
+        "License": "GPL-2.0+",
+        "Name": "Zernel Thumbnail Grid",
+        "Website": "https://dyber.org"
+    },
+    "X-Plasma-API": "declarativeappletscript"
+}

@@ -1,0 +1,20 @@
+{
+    "KPackageStructure": "Plasma/LayoutTemplate",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Dyber, Inc."
+            }
+        ],
+        "Category": "",
+        "Description": "Orb at the left, quick launch, labeled windows, tray and clock",
+        "Id": "org.dyber.zernel.taskbar.classic",
+        "License": "GPL-2.0",
+        "Name": "Zernel Classic Glass Taskbar",
+        "Website": "https://dyber.org"
+    },
+    "X-Plasma-ContainmentCategories": [
+        "panel"
+    ],
+    "X-Plasma-Shell": "plasmashell"
+}

@@ -1,0 +1,22 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Dyber, Inc."
+            }
+        ],
+        "Category": "Application Launchers",
+        "Description": "The Zernel launcher: pinned apps, places, search and power, in Classic or Modern style",
+        "Icon": "zernel-launcher",
+        "Id": "org.dyber.zernel.launcher",
+        "License": "GPL-2.0",
+        "Name": "Zernel Launcher",
+        "Version": "0.2",
+        "Website": "https://dyber.org"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-Provides": [
+        "org.kde.plasma.launchermenu"
+    ]
+}
