@@ -1,0 +1,20 @@
+Source: fonts-selawik
+Section: fonts
+Priority: optional
+Maintainer: "Dyber, Inc." <engineering@dyber.org>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://github.com/microsoft/Selawik
+
+Package: fonts-selawik
+Architecture: all
+Multi-Arch: foreign
+Depends: ${misc:Depends}
+Description: Selawik sans-serif user interface font
+ Selawik is an open source sans-serif typeface by Microsoft, released
+ under the SIL Open Font License 1.1. It is the user interface font of
+ the Zernel desktop.
+ .
+ This package contains the unmodified TrueType files from the upstream
+ 1.01 release: Light, Semilight, Regular, Semibold and Bold.

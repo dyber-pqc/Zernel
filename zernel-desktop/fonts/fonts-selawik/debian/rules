@@ -1,0 +1,9 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+# "Selawik" is a Reserved Font Name. This package must ship the upstream
+# binaries byte for byte, so refuse to build if any of them has changed.
+execute_before_dh_auto_build:
+	sha256sum --check --strict SHA256SUMS

@@ -1,0 +1,30 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Selawik
+Upstream-Contact: https://github.com/microsoft/Selawik
+Source: https://github.com/microsoft/Selawik/releases/tag/1.01
+Comment:
+ "Selawik" is a Reserved Font Name. The font files in this package are
+ the unmodified upstream release binaries. Any modified version must be
+ renamed, as the license requires.
+
+Files: *.ttf OFL-LICENSE.txt SHA256SUMS
+Copyright: 2015 Microsoft Corporation (www.microsoft.com), with Reserved Font Name Selawik
+License: OFL-1.1
+
+Files: debian/*
+Copyright: 2026 Dyber, Inc.
+License: GPL-2
+
+License: OFL-1.1
+ This Font Software is licensed under the SIL Open Font License,
+ Version 1.1. The full text of the license is installed with this
+ package as /usr/share/doc/fonts-selawik/OFL-LICENSE.txt and is also
+ available with a FAQ at https://openfontlicense.org.
+
+License: GPL-2
+ This packaging is free software; you can redistribute it and/or modify
+ it under the terms of the GNU General Public License version 2 as
+ published by the Free Software Foundation.
+ .
+ On Debian systems, the complete text of the GNU General Public License
+ version 2 can be found in /usr/share/common-licenses/GPL-2.
