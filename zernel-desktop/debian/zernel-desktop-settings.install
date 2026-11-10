@@ -1,0 +1,8 @@
+build/xdg/kdeglobals                                  etc/xdg
+settings/kwinrc                                       etc/xdg
+settings/plasmarc                                     etc/xdg
+settings/plasma-welcomerc                             etc/xdg
+settings/56-zernel-fonts.conf                         usr/share/fontconfig/conf.avail
+settings/sddm-zernel.conf                             etc/sddm.conf.d
+build/sddm/theme.conf.user                            usr/share/sddm/themes/breeze
+settings/zernel-dashboard.desktop                     usr/share/applications

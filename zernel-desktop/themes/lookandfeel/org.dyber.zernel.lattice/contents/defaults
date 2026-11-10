@@ -1,0 +1,40 @@
+[kdeglobals][General]
+ColorScheme=ZernelAeroLattice
+font=Selawik,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+menuFont=Selawik,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+toolBarFont=Selawik,9,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+smallestReadableFont=Selawik,8,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+fixed=B612 Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+
+[kdeglobals][WM]
+activeFont=Selawik,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+
+[kdeglobals][KDE]
+# Switch to kvantum once the ZernelGlass Kvantum theme exists (Phase 2)
+widgetStyle=Breeze
+
+[kdeglobals][Icons]
+# Switch to Zernel once the icon theme exists (Phase 7)
+Theme=breeze
+
+[plasmarc][Theme]
+# Dark translucent panel until the ZernelGlass Plasma theme exists (Phase 2)
+name=breeze-dark
+
+[kwinrc][org.kde.kdecoration2]
+# Replace once the ZernelGlass Aurorae decoration exists (Phase 2)
+library=org.kde.breeze
+theme=Breeze
+
+[kwinrc][Plugins]
+blurEnabled=true
+contrastEnabled=true
+
+[kcminputrc][Mouse]
+cursorTheme=breeze_cursors
+
+[Wallpaper]
+Image=ZernelLattice
+
+[KSplash]
+Theme=org.dyber.zernel.lattice

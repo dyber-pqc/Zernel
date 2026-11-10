@@ -1,0 +1,10 @@
+themes/colorschemes/ZernelAeroLattice.colors          usr/share/color-schemes
+themes/colorschemes/ZernelObsidian.colors             usr/share/color-schemes
+themes/lookandfeel/org.dyber.zernel.lattice           usr/share/plasma/look-and-feel
+build/wallpapers/ZernelLattice                        usr/share/wallpapers
+themes/icons/zernel.svg                               usr/share/icons/hicolor/scalable/apps
+themes/icons/zernel-launcher.svg                      usr/share/icons/hicolor/scalable/apps
+themes/icons/apps/*.svg                               usr/share/icons/hicolor/scalable/apps
+themes/icons/devices/*.svg                            usr/share/icons/hicolor/scalable/devices
+brand/mark/*.svg                                      usr/share/zernel/brand/mark
+brand/editions/*.svg                                  usr/share/zernel/brand/editions
