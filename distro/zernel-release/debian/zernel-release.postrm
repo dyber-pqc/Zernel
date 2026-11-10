@@ -1,0 +1,49 @@
+#!/bin/sh
+set -e
+
+STATE=/var/lib/zernel-release
+
+md5() {
+    md5sum "$1" | cut -d' ' -f1
+}
+
+# restore <target> <name>: put back what was there before, unless the
+# administrator has changed the file since.
+restore() {
+    target=$1
+    name=$2
+    if [ -e "$target" ] && [ -e "$STATE/$name.md5" ] &&
+       [ "$(md5 "$target")" = "$(cat "$STATE/$name.md5")" ]; then
+        if [ -e "$STATE/$name.orig" ]; then
+            cp -p "$STATE/$name.orig" "$target"
+        else
+            rm -f "$target"
+        fi
+    fi
+}
+
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+    if [ -d "$STATE" ]; then
+        restore /etc/issue issue
+        restore /etc/issue.net issue.net
+        restore /etc/motd motd
+        rm -rf "$STATE"
+    fi
+
+    if [ "$(readlink /etc/dpkg/origins/default 2>/dev/null || true)" = zernel ]; then
+        ln -sfn debian /etc/dpkg/origins/default
+    fi
+
+    if dpkg-divert --list /usr/lib/os-release | grep -q 'by zernel-release$'; then
+        # Put the base system's os-release back before dropping the
+        # diversion. Copied, not renamed, so there is never a moment
+        # without one.
+        if [ -e /usr/lib/os-release.base-files ]; then
+            cp -p /usr/lib/os-release.base-files /usr/lib/os-release
+        fi
+        dpkg-divert --package zernel-release --remove --no-rename --divert /usr/lib/os-release.base-files /usr/lib/os-release
+        rm -f /usr/lib/os-release.base-files
+    fi
+fi
+
+#DEBHELPER#

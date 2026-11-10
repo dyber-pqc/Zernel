@@ -1,0 +1,20 @@
+#!/bin/sh
+set -e
+
+# /usr/lib/os-release belongs to base-files, which rewrites it at every
+# point release. Divert it so this package can provide its own; dpkg then
+# sends base-files upgrades to the diverted name.
+#
+# base-files is Essential, so the file is copied aside rather than renamed:
+# there is never a moment without an os-release.
+if [ "$1" = install ] || [ "$1" = upgrade ]; then
+    if ! dpkg-divert --list /usr/lib/os-release | grep -q 'by zernel-release$'; then
+        if [ -e /usr/lib/os-release ]; then
+            cp -p /usr/lib/os-release /usr/lib/os-release.base-files
+        fi
+        dpkg-divert --package zernel-release --add --no-rename \
+            --divert /usr/lib/os-release.base-files /usr/lib/os-release
+    fi
+fi
+
+#DEBHELPER#

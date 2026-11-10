@@ -1,0 +1,13 @@
+PRETTY_NAME="Zernel 0.1.0, powered by Dyber"
+NAME="Zernel"
+VERSION_ID="0.1.0"
+VERSION="0.1.0"
+ID=zernel
+ID_LIKE=debian
+VERSION_CODENAME=trixie
+DEBIAN_CODENAME=trixie
+HOME_URL="https://dyber.org/"
+BUG_REPORT_URL="https://github.com/dyber-pqc/Zernel/issues"
+VENDOR_NAME="Dyber, Inc."
+VENDOR_URL="https://dyber.org/"
+LOGO=zernel
