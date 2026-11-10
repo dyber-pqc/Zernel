@@ -10,8 +10,9 @@ fixed=B612 Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
 activeFont=Selawik,10,-1,5,600,0,0,0,0,0,0,0,0,0,0,1
 
 [kdeglobals][KDE]
-# Switch to kvantum once the ZernelGlass Kvantum theme exists (Phase 2)
-widgetStyle=Breeze
+# Kvantum draws the widgets, with the ZernelGlass theme that
+# /etc/xdg/Kvantum/kvantum.kvconfig selects (zernel-desktop-settings)
+widgetStyle=kvantum
 
 [kdeglobals][Icons]
 # Switch to Zernel once the icon theme exists (Phase 7)

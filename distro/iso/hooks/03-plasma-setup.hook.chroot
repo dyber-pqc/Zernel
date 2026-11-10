@@ -90,6 +90,13 @@ check test -f /usr/share/kwin/tabbox/org.dyber.zernel.switcher/metadata.json
 check test -f /usr/share/kwin/tabbox/org.dyber.zernel.switcher/contents/ui/zerneltitle.js
 check grep -q 'text: ZernelTitle.format(model.caption)' /usr/share/kwin/tabbox/org.dyber.zernel.switcher/contents/ui/main.qml
 check grep -q '^LayoutName=org.dyber.zernel.switcher$' /etc/xdg/kwinrc
+# Qt widgets: the Kvantum style, with the Zernel Glass theme as the
+# default for every user
+check sh -c 'ls /usr/lib/*/qt6/plugins/styles/libkvantum.so'
+check test -f /usr/share/Kvantum/ZernelGlass/ZernelGlass.svg
+check test -f /usr/share/Kvantum/ZernelGlass/ZernelGlass.kvconfig
+check grep -q '^theme=ZernelGlass$' /etc/xdg/Kvantum/kvantum.kvconfig
+check grep -q '^widgetStyle=kvantum$' /etc/xdg/kdeglobals
 # The launcher is built on Plasma's own launcher models
 check sh -c 'ls /usr/lib/*/qt6/qml/org/kde/plasma/private/kicker/libkickerplugin.so'
 check sh -c 'ls /usr/lib/*/qt6/qml/org/kde/coreaddons/qmldir'

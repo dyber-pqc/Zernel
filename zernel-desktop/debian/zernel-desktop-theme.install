@@ -10,6 +10,7 @@ brand/mark/*.svg                                      usr/share/zernel/brand/mar
 brand/editions/*.svg                                  usr/share/zernel/brand/editions
 themes/desktoptheme/ZernelGlass                       usr/share/plasma/desktoptheme
 themes/desktoptheme/ZernelGlassSolid                  usr/share/plasma/desktoptheme
+themes/kvantum/ZernelGlass                            usr/share/Kvantum
 themes/kwin-decoration/org.dyber.zernel.glass         usr/share/kwin/decorations
 themes/kwin-decoration/org.dyber.zernel.glass.solid   usr/share/kwin/decorations
 themes/kwin-decoration/ui/*.qml                       usr/share/kwin/decorations/org.dyber.zernel.glass/contents/ui

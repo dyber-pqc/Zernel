@@ -14,7 +14,7 @@ fixed=B612 Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
 
 [KDE]
 LookAndFeelPackage=org.dyber.zernel.lattice
-widgetStyle=Breeze
+widgetStyle=kvantum
 
 [Icons]
 Theme=breeze

@@ -2,6 +2,7 @@ build/xdg/kdeglobals                                  etc/xdg
 settings/kwinrc                                       etc/xdg
 settings/plasmarc                                     etc/xdg
 settings/plasma-welcomerc                             etc/xdg
+settings/kvantum.kvconfig                             etc/xdg/Kvantum
 settings/zernel-glass.desktop                         etc/xdg/autostart
 settings/56-zernel-fonts.conf                         usr/share/fontconfig/conf.avail
 settings/sddm-zernel.conf                             etc/sddm.conf.d

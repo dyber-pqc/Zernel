@@ -7,7 +7,8 @@
 # Produces, in <output-dir>:
 #   fonts-titillium-web      display font: headings and the login screen
 #   zernel-desktop-theme     color schemes, wallpaper, global theme, glass
-#                            Plasma theme and window frame, icons
+#                            Plasma theme and window frame, Qt widget
+#                            style (a Kvantum theme), icons
 #   zernel-plasma-widgets    launcher, taskbar styles, window bar and
 #                            window switcher, GPU monitor
 #   zernel-desktop-settings  system-wide defaults

@@ -22,6 +22,9 @@ breeze-cursor-theme
 breeze-gtk-theme
 kwin-style-breeze
 plasma-desktoptheme
+# The Qt widget style that draws the Zernel Glass theme (buttons, inputs,
+# menus). Breeze stays installed as the fallback.
+qt-style-kvantum
 plasma-integration
 kde-config-gtk-style
 

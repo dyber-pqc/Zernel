@@ -14,12 +14,14 @@ Architecture: all
 Multi-Arch: foreign
 Depends: ${misc:Depends}
 Recommends: breeze, breeze-icon-theme, fonts-b612, fonts-selawik,
- plasma-desktoptheme
+ plasma-desktoptheme, qt-style-kvantum
 Description: Zernel Lattice Glass theme for KDE Plasma
  The look of the Zernel desktop, powered by Dyber: the Lattice Glass and
  Obsidian color schemes, the Zernel Lattice wallpaper, the Zernel Lattice
  Glass global theme with its panel layouts and login splash, the Zernel
- mark and launcher orb, and icons for the Dyber apps and hardware.
+ Glass widget style for Qt applications (a theme for the Kvantum style),
+ the Zernel mark and launcher orb, and icons for the Dyber apps and
+ hardware.
  .
  Installing this package makes the theme available. It becomes the default
  for new users when zernel-desktop-settings is installed.
@@ -52,14 +54,15 @@ Package: zernel-desktop-settings
 Architecture: all
 Depends: ${misc:Depends}, dbus-bin, fontconfig, fonts-b612, fonts-noto-core,
  fonts-selawik, fonts-titillium-web, kwin-wayland | kwin-x11,
- libkf6config-bin, plasma-desktoptheme, xdg-utils,
+ libkf6config-bin, plasma-desktoptheme, qt-style-kvantum, xdg-utils,
  zernel-desktop-theme (= ${source:Version}),
  zernel-plasma-widgets (= ${source:Version})
 Description: Zernel desktop default settings
  System-wide defaults that give every new user the Zernel desktop, powered
- by Dyber: the Zernel Lattice Glass global theme and colors, Selawik as the
- interface font, Titillium Web as the display font, B612 Mono as the
- monospace font, and blur behind translucent panels and popups.
+ by Dyber: the Zernel Lattice Glass global theme and colors, the Zernel
+ Glass widget style, Selawik as the interface font, Titillium Web as the
+ display font, B612 Mono as the monospace font, and blur behind translucent
+ panels and popups.
  .
  Users can change any of these in System Settings. Their own choices take
  precedence over the defaults in this package.
