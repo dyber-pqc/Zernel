@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Zernel Glass
+Comment=Apply the saved glass or solid look at the start of the session
+Exec=zernel-glass login
+Icon=zernel
+OnlyShowIn=KDE;
+NoDisplay=true
+X-KDE-autostart-phase=1

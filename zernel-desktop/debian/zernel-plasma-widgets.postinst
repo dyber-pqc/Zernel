@@ -1,0 +1,15 @@
+#!/bin/sh
+# Builds Zernel's window bar and window switcher from the ones Plasma and
+# KWin have installed. "triggered" is dpkg telling us that one of those
+# has changed.
+set -e
+
+case "$1" in
+    configure|triggered)
+        zernel-derive-widgets || true
+        ;;
+esac
+
+#DEBHELPER#
+
+exit 0

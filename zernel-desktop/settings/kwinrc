@@ -1,8 +1,19 @@
-# Zernel desktop defaults: glass needs blur behind translucent surfaces.
+# Zernel desktop defaults: glass window frames, and blur behind
+# translucent surfaces. "zernel-glass off" switches both to solid tints.
 [Plugins]
 blurEnabled=true
 contrastEnabled=true
 
 [org.kde.kdecoration2]
-library=org.kde.breeze
-theme=Breeze
+library=org.kde.kwin.aurorae
+theme=org.dyber.zernel.glass
+# Program icon and title on the left, caption buttons hanging at the
+# right: minimize, maximize, close. The frame is Zernel's own QML
+# decoration, run by KWin's Aurorae engine.
+ButtonsOnLeft=M
+ButtonsOnRight=IAX
+
+# Alt+Tab: Zernel's thumbnail grid, which writes window titles as
+# "Program: Document". KWin falls back to its own grid if it is missing.
+[TabBox]
+LayoutName=org.dyber.zernel.switcher

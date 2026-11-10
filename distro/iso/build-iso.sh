@@ -128,6 +128,19 @@ LIVE_USERNAME="zernel"
 LIVE_USER_FULLNAME="Zernel Live User"
 LIVECONF
 
+# Live session only: do not lock the screen after a few idle minutes. The
+# live user has a well-known password that people trying the image will
+# not think to type. This file is part of the live image, not of any
+# package, so an installed system locks as usual.
+if [ "$PROFILE" = "desktop" ]; then
+    mkdir -p config/includes.chroot/etc/xdg
+    cat > config/includes.chroot/etc/xdg/kscreenlockerrc << 'LOCKCONF'
+[Daemon]
+Autolock=false
+LockOnResume=false
+LOCKCONF
+fi
+
 # ============================================================
 # Step 2: Add package lists
 # ============================================================

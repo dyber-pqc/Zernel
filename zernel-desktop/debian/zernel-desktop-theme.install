@@ -8,3 +8,11 @@ themes/icons/apps/*.svg                               usr/share/icons/hicolor/sc
 themes/icons/devices/*.svg                            usr/share/icons/hicolor/scalable/devices
 brand/mark/*.svg                                      usr/share/zernel/brand/mark
 brand/editions/*.svg                                  usr/share/zernel/brand/editions
+themes/desktoptheme/ZernelGlass                       usr/share/plasma/desktoptheme
+themes/desktoptheme/ZernelGlassSolid                  usr/share/plasma/desktoptheme
+themes/kwin-decoration/org.dyber.zernel.glass         usr/share/kwin/decorations
+themes/kwin-decoration/org.dyber.zernel.glass.solid   usr/share/kwin/decorations
+themes/kwin-decoration/ui/*.qml                       usr/share/kwin/decorations/org.dyber.zernel.glass/contents/ui
+themes/kwin-decoration/ui/*.qml                       usr/share/kwin/decorations/org.dyber.zernel.glass.solid/contents/ui
+lib/windowtitle.js                                    usr/share/kwin/decorations/org.dyber.zernel.glass/contents/ui
+lib/windowtitle.js                                    usr/share/kwin/decorations/org.dyber.zernel.glass.solid/contents/ui

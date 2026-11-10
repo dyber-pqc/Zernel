@@ -1,1 +1,9 @@
 plasmoids/org.dyber.zernel.gpu                        usr/share/plasma/plasmoids
+plasmoids/org.dyber.zernel.launcher                   usr/share/plasma/plasmoids
+lib/windowtitle.js                                    usr/share/plasma/plasmoids/org.dyber.zernel.launcher/contents/ui
+themes/layout-templates/org.dyber.zernel.taskbar.classic  usr/share/plasma/layout-templates
+themes/layout-templates/org.dyber.zernel.taskbar.modern   usr/share/plasma/layout-templates
+bin/zernel-taskbar-style                              usr/bin
+derived/zernel-derive-widgets                         usr/sbin
+derived/*.metadata.json                               usr/share/zernel-desktop/derived
+lib/windowtitle.js                                    usr/share/zernel-desktop/derived

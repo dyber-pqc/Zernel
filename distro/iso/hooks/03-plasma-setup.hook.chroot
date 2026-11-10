@@ -43,8 +43,56 @@ check test -f /usr/share/plasma/look-and-feel/org.dyber.zernel.lattice/contents/
 check grep -q '^Theme=org.dyber.zernel.lattice$' /usr/share/plasma/look-and-feel/org.dyber.zernel.lattice/contents/defaults
 check grep -q ZernelLattice /usr/share/sddm/themes/breeze/theme.conf.user
 check sh -c '! dpkg -s plasma-welcome 2>/dev/null | grep -q "^Status: install ok installed"'
-check test -d /usr/share/plasma/desktoptheme/breeze-dark
 check grep -q '^LookAndFeelPackage=org.dyber.zernel.lattice$' /etc/xdg/kdeglobals
+
+# Glass: the Plasma theme and its solid twin
+for theme in ZernelGlass ZernelGlassSolid; do
+    check test -f "/usr/share/plasma/desktoptheme/$theme/metadata.json"
+    check test -f "/usr/share/plasma/desktoptheme/$theme/widgets/panel-background.svg"
+    check test -f "/usr/share/plasma/desktoptheme/$theme/dialogs/background.svg"
+done
+# Glass: the window frame and its solid twin, run by KWin's QML
+# decoration engine
+for frame in org.dyber.zernel.glass org.dyber.zernel.glass.solid; do
+    check test -f "/usr/share/kwin/decorations/$frame/metadata.json"
+    check test -f "/usr/share/kwin/decorations/$frame/contents/ui/main.qml"
+    check test -f "/usr/share/kwin/decorations/$frame/contents/ui/CaptionButton.qml"
+    check test -f "/usr/share/kwin/decorations/$frame/contents/ui/metrics.js"
+    check test -f "/usr/share/kwin/decorations/$frame/contents/ui/windowtitle.js"
+    check test -f "/usr/share/kwin/decorations/$frame/contents/images/decoration.svg"
+    check test -f "/usr/share/kwin/decorations/$frame/contents/images/close.svg"
+done
+check sh -c 'ls /usr/lib/*/qt6/plugins/org.kde.kdecoration3/org.kde.kwin.aurorae.so'
+check sh -c 'ls /usr/lib/*/qt6/qml/org/kde/kwin/decoration/qmldir'
+check grep -q '^theme=org.dyber.zernel.glass$' /etc/xdg/kwinrc
+check grep -q '^name=ZernelGlass$' /etc/xdg/plasmarc
+check test -x /usr/bin/zernel-glass
+check test -f /etc/xdg/autostart/zernel-glass.desktop
+
+# Launcher and the two taskbar styles
+check test -f /usr/share/plasma/plasmoids/org.dyber.zernel.launcher/contents/ui/main.qml
+check test -f /usr/share/plasma/plasmoids/org.dyber.zernel.launcher/contents/ui/windowtitle.js
+check test -f /usr/share/plasma/layout-templates/org.dyber.zernel.taskbar.classic/contents/layout.js
+check test -f /usr/share/plasma/layout-templates/org.dyber.zernel.taskbar.modern/contents/layout.js
+check test -x /usr/bin/zernel-taskbar-style
+# The window bar and the Alt+Tab switcher are built from Plasma's task
+# manager and KWin's thumbnail grid when the packages are installed. Their
+# window titles must go through Zernel's title formatter: if one of these
+# fails, the original has changed and zernel-derive-widgets needs to
+# follow it.
+check test -x /usr/sbin/zernel-derive-widgets
+check test -f /usr/share/plasma/plasmoids/org.dyber.zernel.tasks/metadata.json
+check test -f /usr/share/plasma/plasmoids/org.dyber.zernel.tasks/contents/ui/main.qml
+check test -f /usr/share/plasma/plasmoids/org.dyber.zernel.tasks/contents/ui/code/zerneltitle.js
+check grep -q 'text: ZernelTitle.format(model.display)' /usr/share/plasma/plasmoids/org.dyber.zernel.tasks/contents/ui/Task.qml
+check sh -c '! grep -rqE "(^|[^A-Za-z0-9_.])i18n(c|p|cp)?\(" /usr/share/plasma/plasmoids/org.dyber.zernel.tasks/contents --include="*.qml"'
+check test -f /usr/share/kwin/tabbox/org.dyber.zernel.switcher/metadata.json
+check test -f /usr/share/kwin/tabbox/org.dyber.zernel.switcher/contents/ui/zerneltitle.js
+check grep -q 'text: ZernelTitle.format(model.caption)' /usr/share/kwin/tabbox/org.dyber.zernel.switcher/contents/ui/main.qml
+check grep -q '^LayoutName=org.dyber.zernel.switcher$' /etc/xdg/kwinrc
+# The launcher is built on Plasma's own launcher models
+check sh -c 'ls /usr/lib/*/qt6/qml/org/kde/plasma/private/kicker/libkickerplugin.so'
+check sh -c 'ls /usr/lib/*/qt6/qml/org/kde/coreaddons/qmldir'
 check grep -q '^\[Colors:Window\]$' /etc/xdg/kdeglobals
 check test -x /usr/bin/startplasma-wayland
 check test -x /usr/bin/startplasma-x11
