@@ -172,8 +172,8 @@ wired_interfaces() {
 }
 
 # Every package on the live image that carries device firmware or CPU
-# microcode. The live image has all of it, so hardware that works in the
-# live session keeps working after installation.
+# microcode. The live image has what distro/packages/firmware.list names, so
+# hardware that works in the live session keeps working after installation.
 live_firmware_packages() {
     { dpkg -S /usr/lib/firmware /lib/firmware 2>/dev/null || true; } |
         sed -e 's|:[[:space:]]*/.*$||' |
@@ -575,10 +575,12 @@ for list in $LISTS; do
     done < <(read_list "$LIST_DIR/$list.list")
 done
 
-# Firmware: whatever the live image has and the mirror still offers. Two
-# kinds are left out, because an unattended installation must not depend on
-# them: packages that ask the user to accept a licence, and packages that
-# fetch firmware from a third party while they are installed.
+# Firmware: whatever the live image has and the mirror still offers. The
+# image is built from distro/packages/firmware.list, which leaves out two
+# kinds an unattended installation must not depend on: packages that ask the
+# user to accept a licence, and packages that fetch firmware from a third
+# party while they are installed. Both are refused here as well, in case
+# this runs from an image that was built another way.
 FIRMWARE_COUNT=0
 FIRMWARE_SKIPPED=""
 while IFS= read -r package; do

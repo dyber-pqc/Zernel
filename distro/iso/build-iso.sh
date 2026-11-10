@@ -97,10 +97,19 @@ echo "[1/8] Configuring live-build..."
 # loglevel=3 keeps harmless early-boot errors off the screen between the
 # boot menu and the login splash (for example systemd-ssh-generator on
 # machines without a vsock device). The fail-safe entry stays verbose.
+#
+# Firmware: live-build's own selection stays off (--firmware-chroot and
+# --firmware-binary false). It installs every package in the archive that
+# has a file under /lib/firmware, including packages that download firmware
+# Zernel may not redistribute and packages whose licence each user has to
+# accept. The image gets distro/packages/firmware.list instead (step 2), and
+# 05-redistribution.hook.chroot checks the result (step 5).
 lb config \
     --architecture "${ARCH}" \
     --distribution "${DEBIAN_RELEASE}" \
     --archive-areas "main contrib non-free non-free-firmware" \
+    --firmware-chroot false \
+    --firmware-binary false \
     --mirror-bootstrap "${DEBIAN_MIRROR}" \
     --mirror-chroot "${DEBIAN_MIRROR}" \
     --mirror-binary "${DEBIAN_MIRROR}" \
@@ -149,6 +158,10 @@ cp "$REPO_ROOT/distro/packages/base-packages.list" \
     config/package-lists/base.list.chroot
 cp "$REPO_ROOT/distro/packages/ai-ml-stack.list" \
     config/package-lists/ai-ml.list.chroot
+# The only firmware on the image. See the notes in the list before adding
+# to it.
+cp "$REPO_ROOT/distro/packages/firmware.list" \
+    config/package-lists/firmware.list.chroot
 
 if [ "$PROFILE" = "desktop" ]; then
     echo "  Adding KDE Plasma desktop packages..."
@@ -239,6 +252,12 @@ chmod +x config/includes.chroot/usr/local/bin/zernel-disk-install
 cp "$REPO_ROOT"/distro/packages/*.list "$INSTALLER_DIR/packages/"
 cp config/packages.chroot/*.deb "$INSTALLER_DIR/debs/"
 cp "$REPO_ROOT/distro/installer/live-packages.list" config/package-lists/installer.list.chroot
+
+# All profiles: fail the build if the image holds anything Zernel may not
+# redistribute. The hook runs after every package is installed and reads
+# firmware.list from the installer's copy of the package lists.
+cp "$REPO_ROOT/distro/iso/hooks/05-redistribution.hook.chroot" config/hooks/live/
+chmod +x config/hooks/live/05-redistribution.hook.chroot
 
 # ============================================================
 # Step 6: Add sysctl configuration

@@ -189,10 +189,11 @@ The rest runs without further questions:
    `fonts-selawik` for every profile, plus the desktop theme, widgets and
    default settings for the desktop profile.
 4. Installs the firmware and CPU microcode packages that the live image
-   has. Two kinds are left out: `firmware-ipw2x00` and `firmware-ivtv`,
-   which ask you to accept a licence, and the `*-installer` packages, which
-   download firmware from third parties. The installer names what it left
-   out. Add those with `apt` afterwards if your hardware needs them.
+   has: the ones named in `distro/packages/firmware.list`. That list leaves
+   out firmware that Zernel may not pass on, such as packages that ask you
+   to accept a licence (`firmware-ipw2x00`, `firmware-ivtv`) and packages
+   that download firmware from third parties (`firmware-b43-installer`).
+   Add those with `apt` afterwards if your hardware needs them.
 5. Copies the Zernel components: the `zernel` CLI, `zerneld`,
    `zernel-scheduler`, `zernel-dashboard`, their services and the kernel
    tuning in `/etc/sysctl.d/99-zernel.conf`.

@@ -1,0 +1,95 @@
+#!/bin/bash
+# Zernel Redistribution Check
+# Copyright (C) 2026 Dyber, Inc.
+#
+# Runs inside the chroot during ISO build, for every profile, after every
+# package is installed. A Zernel image may only hold what anyone may
+# redistribute. This fails the build when the image holds:
+#
+#   1. a package from the non-free-firmware area that is not named in
+#      distro/packages/firmware.list, where each entry has been checked
+#   2. any package from the contrib or non-free areas. contrib is where
+#      packages are kept that download non-free files while they are
+#      installed.
+#   3. a file under /lib/firmware that no package owns, which means it was
+#      downloaded during the build
+#   4. a package that asks the user to accept a licence. The build would
+#      have had to accept it on the user's behalf.
+#
+# To allow a package, read its licence first, then add it to firmware.list
+# with the reason. Do not relax this check instead.
+
+set -e
+export LC_ALL=C
+
+LIST=/opt/zernel/installer/packages/firmware.list
+
+echo "Zernel: Checking that the image may be redistributed..."
+
+if [ ! -s "$LIST" ]; then
+    echo "ERROR: Zernel redistribution check failed: $LIST is missing"
+    exit 1
+fi
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+PROBLEMS=0
+problem() {
+    echo "  NOT ALLOWED: $*"
+    PROBLEMS=$((PROBLEMS + 1))
+}
+
+sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' "$LIST" | sort -u > "$WORK/allowed"
+
+# 1 and 2: where each installed package comes from. The status letters are
+# dpkg's: the second one is "n" for a package that is not installed and "c"
+# for one that only left its configuration behind.
+dpkg-query -W -f='${db:Status-Abbrev}\t${Package}\t${Section}\n' |
+    awk -F'\t' 'substr($1, 2, 1) !~ /[nc]/ { print $2 "\t" $3 }' |
+    sort -u > "$WORK/installed"
+
+FIRMWARE_COUNT=0
+while IFS=$'\t' read -r package section; do
+    case "$section" in
+        non-free-firmware/*)
+            if grep -qxF "$package" "$WORK/allowed"; then
+                FIRMWARE_COUNT=$((FIRMWARE_COUNT + 1))
+            else
+                problem "$package ($section) is not in firmware.list"
+            fi
+            ;;
+        contrib/* | non-free/*)
+            problem "$package is from $section"
+            ;;
+    esac
+done < "$WORK/installed"
+
+# 3: firmware files that no package owns. Packages record their files under
+# /lib or /usr/lib, which are the same directory, so compare them as one.
+if [ -d /lib/firmware ]; then
+    cat /var/lib/dpkg/info/*.list | sed -e 's|^/lib/|/usr/lib/|' | sort -u > "$WORK/owned"
+    find "$(readlink -f /lib/firmware)" -type f | sed -e 's|^/lib/|/usr/lib/|' | sort -u > "$WORK/present"
+    comm -23 "$WORK/present" "$WORK/owned" > "$WORK/unowned"
+    if [ -s "$WORK/unowned" ]; then
+        problem "$(wc -l < "$WORK/unowned") files under /lib/firmware belong to no package, for example $(head -n 1 "$WORK/unowned")"
+    fi
+fi
+
+# 4: packages with a licence question
+for templates in /var/lib/dpkg/info/*.templates; do
+    [ -e "$templates" ] || continue
+    if grep -qiE '^Template: .*(licen[sc]e|eula)' "$templates"; then
+        package="$(basename "$templates" .templates)"
+        problem "${package%%:*} asks the user to accept a licence"
+    fi
+done
+
+if [ "$PROBLEMS" -gt 0 ]; then
+    echo "ERROR: Zernel redistribution check failed: $PROBLEMS problems, listed above"
+    exit 1
+fi
+
+echo "  $FIRMWARE_COUNT non-free firmware packages, all named in firmware.list"
+echo "  Nothing from contrib or non-free, no firmware without a package, no licence questions"
+echo "  Redistribution check passed"

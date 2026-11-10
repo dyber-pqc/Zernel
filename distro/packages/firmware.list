@@ -1,0 +1,98 @@
+# Zernel Firmware and CPU Microcode
+# Copyright (C) 2026 Dyber, Inc.
+#
+# Every ISO profile installs these packages. Nothing else that carries
+# firmware may be on an image: distro/iso/build-iso.sh turns off live-build's
+# own firmware selection, and distro/iso/hooks/05-redistribution.hook.chroot
+# fails the build if a package from the non-free-firmware area is installed
+# without being named here.
+#
+# live-build's own selection installs every package in the archive that has
+# a file under /lib/firmware. That is how packages got onto earlier images
+# that Zernel has no right to pass on, or no use for.
+#
+# A package belongs here only if all of this is true:
+#   - its licence lets anyone redistribute it, unmodified, with the licence
+#     text (the packages keep that text in /usr/share/doc/<package>/copyright)
+#   - installing it does not ask the user to accept a licence
+#   - installing it does not download anything
+#   - it works with the drivers Zernel ships
+# Read the package's copyright file before adding it, and say here what it
+# is for.
+#
+# Left out on purpose. Do not add these:
+#   firmware-b43-installer, firmware-b43legacy-installer (and b43-fwcutter)
+#       download Broadcom firmware from a third party while they are
+#       installed. That firmware may not be redistributed.
+#   firmware-ipw2x00, firmware-ivtv
+#       each user has to accept the licence. An image cannot do that for
+#       them.
+#   bluez-firmware
+#       carries firmware under an end user licence agreement.
+#   dahdi-firmware-nonfree
+#       part of it may only be used with the vendor's device.
+#   firmware-zd1211
+#       under the GPL, but its source code no longer exists.
+#   firmware-nvidia-gsp, firmware-nvidia-tesla-*-gsp
+#       only for NVIDIA's own driver, which is installed from the vendor and
+#       brings the matching firmware with it.
+#   atmel-firmware, indi-dsi, libfishcamp1t64, libsbig4t64
+#       wireless adapters from 2003 and astronomy cameras.
+#
+# A user can still add any of them with apt on an installed system.
+
+# Free firmware and data (main)
+firmware-linux-free
+firmware-ath9k-htc
+firmware-carl9170
+wireless-regdb
+
+# CPU microcode, from AMD and Intel, each under a licence that allows
+# redistribution in unmodified form
+amd64-microcode
+intel-microcode
+
+# Unless a line says otherwise, the rest is built from linux-firmware, the
+# kernel project's firmware collection, which only takes firmware that may
+# be redistributed. These are all its packages for PC hardware except the
+# two named above.
+
+# Metapackages and firmware that has no package of its own
+firmware-linux
+firmware-linux-nonfree
+firmware-misc-nonfree
+
+# Graphics. firmware-ast is not from linux-firmware: it is for the display
+# chip of server management boards, under an MIT licence.
+firmware-amd-graphics
+firmware-intel-graphics
+firmware-nvidia-graphics
+firmware-ast
+
+# Sound. firmware-sof-signed is not from linux-firmware: it is Sound Open
+# Firmware, under BSD licences, in the builds Intel signed.
+firmware-intel-sound
+firmware-sof-signed
+firmware-cirrus
+
+# Wireless and Bluetooth
+firmware-iwlwifi
+firmware-realtek
+firmware-atheros
+firmware-brcm80211
+firmware-mediatek
+firmware-libertas
+
+# Server network and storage adapters
+firmware-bnx2
+firmware-bnx2x
+firmware-qlogic
+firmware-netxen
+firmware-myricom
+firmware-cavium
+firmware-netronome
+firmware-marvell-prestera
+
+# Other devices: Intel platform parts, TV receivers
+firmware-intel-misc
+firmware-siano

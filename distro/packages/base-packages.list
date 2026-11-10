@@ -1,9 +1,8 @@
 # Zernel Base Package List — Debian stable
 # Copyright (C) 2026 Dyber, Inc.
 
-# Core system
+# Core system. Firmware and CPU microcode are in firmware.list.
 linux-image-amd64
-firmware-linux
 systemd
 grub-efi-amd64
 
