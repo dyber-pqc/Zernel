@@ -210,9 +210,9 @@ For production training clusters. Every byte of RAM goes to CUDA.
 sudo ./distro/iso/build-iso.sh --profile server
 ```
 
-### Desktop (GNOME + GPU dashboard)
+### Desktop (KDE Plasma + GPU monitor)
 
-For ML workstations. Full GNOME desktop with Zernel GPU indicator in the top bar showing real-time utilization, temperature, and memory.
+For ML workstations. KDE Plasma 6 desktop with the Zernel Lattice Glass look and the Zernel GPU Monitor in the panel, showing real-time utilization, temperature, and memory.
 
 ```bash
 sudo ./distro/iso/build-iso.sh --profile desktop
@@ -224,7 +224,7 @@ sudo ./distro/iso/build-iso.sh --profile desktop
 
 ```
 +---------------------------------------------------------------------+
-|  LAYER 5: 40+ CLI Tools + Web Dashboard + GNOME Desktop              |
+|  LAYER 5: 40+ CLI Tools + Web Dashboard + Plasma Desktop             |
 |  Experiment tracking . Model registry . Job orchestration . PQC      |
 +---------------------------------------------------------------------+
 |  LAYER 4: eBPF Observability + Smart Power Management                |
@@ -311,7 +311,7 @@ bash scripts/quickstart-wsl.sh
 | CLI IDE (40+ commands) | Rust | clap, ratatui, rusqlite, nom |
 | PQC Crypto | Rust | sha2, aes-gcm (ML-KEM/ML-DSA compatible) |
 | Web Dashboard | Rust | axum, htmx, SSE |
-| GNOME Extension | JavaScript | GLib, nvidia-smi integration |
+| Plasma Widget | QML | Plasma 6, nvidia-smi integration |
 | Distro Base | Debian stable | Linux 6.12+, NVIDIA CUDA 12.x |
 
 ---
@@ -330,7 +330,7 @@ bash scripts/quickstart-wsl.sh
 
 - [x] Phase 0-3: Scheduler, eBPF, CLI IDE, kernel config
 - [x] Phase 4: Distro integration, bootable ISO, distributed training
-- [x] Phase 5: GNOME desktop, ML stack, Ollama
+- [x] Phase 5: Plasma desktop, ML stack, Ollama
 - [x] Phase 6: PQC security, power management, optimization advisor
 - [x] Phase 7: 40+ CLI tools (gpu, bench, debug, data, cluster, serve, hub, cost, env)
 - [ ] Phase 8: Production benchmarks on A100/H100 clusters

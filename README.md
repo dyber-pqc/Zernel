@@ -343,9 +343,9 @@ For production training clusters. Every byte of RAM goes to CUDA.
 sudo ./distro/iso/build-iso.sh --profile server
 ```
 
-### Desktop (GNOME + GPU dashboard)
+### Desktop (KDE Plasma + GPU monitor)
 
-For ML workstations. Full GNOME desktop with Zernel GPU indicator in the top bar showing real-time utilization, temperature, and memory.
+For ML workstations. KDE Plasma 6 desktop with the Zernel Lattice Glass look and the Zernel GPU Monitor in the panel, showing real-time utilization, temperature, and memory.
 
 ```bash
 sudo ./distro/iso/build-iso.sh --profile desktop
@@ -357,7 +357,7 @@ sudo ./distro/iso/build-iso.sh --profile desktop
 
 ```
 +---------------------------------------------------------------------+
-|  LAYER 5: 40+ CLI Tools + Web Dashboard + GNOME Desktop              |
+|  LAYER 5: 40+ CLI Tools + Web Dashboard + Plasma Desktop             |
 |  Experiment tracking . Model registry . Job orchestration . PQC      |
 +---------------------------------------------------------------------+
 |  LAYER 4: eBPF Observability + Smart Power Management                |
@@ -462,7 +462,7 @@ zernel bench quick     # 5-minute performance test
 | CLI IDE (50+ commands) | Rust | clap, ratatui, rusqlite, nom |
 | PQC Crypto | Rust | sha2, aes-gcm (ML-KEM/ML-DSA compatible) |
 | Web Dashboard | Rust | axum, htmx, SSE |
-| GNOME Extension | JavaScript | GLib, nvidia-smi integration |
+| Plasma Widget | QML | Plasma 6, nvidia-smi integration |
 | Distro Base | Debian stable | Linux 6.12+, NVIDIA CUDA 12.x |
 
 ---
@@ -482,7 +482,7 @@ zernel bench quick     # 5-minute performance test
 - [x] Phase 1: sched_ext BPF scheduler with phase-aware scheduling
 - [x] Phase 2: eBPF observability, GPU watchdog, power management
 - [x] Phase 3: 60+ CLI tools (gpu, bench, debug, optimize, fleet, audit, etc.)
-- [x] Phase 4: Bootable ISO (server + GNOME desktop profiles)
+- [x] Phase 4: Bootable ISO (server + Plasma desktop profiles)
 - [x] Phase 5: PQC security (ML-KEM, ML-DSA, AES-256-GCM)
 - [x] Phase 6: zernel-runtime (2.2x auto training speedup)
 - [x] Phase 7: Kernel-level acceleration (CPU freq scaling, NCCL priority, NUMA migration)
