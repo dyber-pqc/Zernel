@@ -56,11 +56,11 @@ zernel doctor
 # Copy binary to system path
 sudo cp target/release/zernel-ebpf /usr/local/bin/zerneld
 
-# Start in simulation mode (no BPF probes)
-zerneld --simulate
-
-# Or with BPF probes (requires Linux + root)
+# On a machine with the NVIDIA driver: reports this machine's GPU memory
 sudo zerneld
+
+# Without a GPU, to develop against invented figures, labelled as such
+zerneld --simulate
 ```
 
 ### Install the Scheduler
@@ -188,7 +188,10 @@ The rest runs without further questions:
    (`distro/packages/`), with package signatures verified.
 3. Installs the Zernel packages carried on the ISO: `zernel-release` and
    `fonts-selawik` for every profile, plus the desktop theme, widgets and
-   default settings for the desktop profile.
+   default settings for the desktop profile. The desktop profile also gets
+   Zernel ML Studio, which the ISO carries as three packages: the VSCodium
+   editor, the Zernel extensions for it, and Python and notebook support
+   ([ml-studio.md](ml-studio.md)).
 4. Installs the firmware and CPU microcode packages that the live image
    has: the ones named in `distro/packages/firmware.list`. That list leaves
    out firmware that Zernel may not pass on, such as packages that ask you
@@ -226,8 +229,9 @@ zernel install --list    # ML tools you can add (PyTorch, Ollama, Jupyter, ...)
 zernel install pytorch   # install one of them
 ```
 
-`sudo /opt/zernel/setup-ml-stack.sh` installs the full ML stack in one go.
-The installer does not run it, because it downloads several gigabytes.
+No ML tools are installed with the system. Each user adds the ones they
+want with `zernel install`, which keeps them in a Python environment of
+that user and needs no administrator rights ([cli.md](cli.md#ml-tools-zernel-install)).
 
 The NVIDIA CUDA package repository is configured, as on the live image, but
 nothing from it is installed. Install the NVIDIA driver and CUDA from it on
@@ -260,5 +264,5 @@ sudo zernel-disk-install < answers.txt
 ### `zernel-disk-install` and `zernel install`
 
 These are two different commands. `zernel-disk-install` installs the
-operating system on a disk. `zernel install <tool>` (which runs
-`zernel-install`) adds ML tools to a running system.
+operating system on a disk. `zernel install <tool>` adds ML tools for the
+user who runs it.

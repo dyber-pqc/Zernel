@@ -217,11 +217,8 @@ cp "$REPO_ROOT/target/release/zernel-dashboard" config/includes.chroot/usr/local
 # The post-quantum readiness daemon behind `zernel pqc scan` and the apps.
 cp "$REPO_ROOT/target/release/zernel-pqcd" config/includes.chroot/usr/local/bin/
 
-# ML stack setup script and zernel install wrapper
-mkdir -p config/includes.chroot/opt/zernel
-cp "$REPO_ROOT/distro/scripts/setup-ml-stack.sh" config/includes.chroot/opt/zernel/
-cp "$REPO_ROOT/distro/scripts/zernel-install" config/includes.chroot/usr/local/bin/
-chmod +x config/includes.chroot/usr/local/bin/zernel-install
+# ML tools are not on the image. `zernel install <tool>` puts them into an
+# environment of the user who asks (zernel-cli/src/commands/install.rs).
 
 # ============================================================
 # Step 5: Build Zernel packages
@@ -241,12 +238,38 @@ if [ "$PROFILE" = "desktop" ]; then
     bash "$REPO_ROOT/zernel-desktop/build-debs.sh" config/packages.chroot
     cp "$REPO_ROOT/distro/iso/hooks/03-plasma-setup.hook.chroot" config/hooks/live/
     chmod +x config/hooks/live/03-plasma-setup.hook.chroot
+
+    # The Readiness Center, the console of the readiness daemon, and its
+    # entry in the launcher. Its icon comes with the Zernel icon theme.
+    READINESS_CENTER="$REPO_ROOT/zernel-desktop/apps/readiness-center"
+    install -m 0755 "$REPO_ROOT/target/release/zernel-readiness-center" config/includes.chroot/usr/local/bin/
+    mkdir -p config/includes.chroot/usr/share/applications
+    install -m 0644 "$READINESS_CENTER/org.dyber.zernel.readiness-center.desktop" \
+        config/includes.chroot/usr/share/applications/
+
+    # Zernel ML Studio: the VSCodium editor, the two Zernel extensions for
+    # it, and Python and notebook support. The editor and the add-ons are
+    # other people's work, fetched as they publish it and checked against
+    # the versions and checksums named in fetch-editor.sh. The downloads
+    # are kept in the cache directory, which outlives a build.
+    bash "$REPO_ROOT/distro/scripts/build-deb.sh" "$REPO_ROOT/zernel-desktop/apps/ml-studio" config/packages.chroot \
+        --exclude=./extension/node_modules --exclude=./extension/test
+    bash "$REPO_ROOT/distro/scripts/fetch-editor.sh" config/packages.chroot "$BUILD_DIR/cache/zernel-editor"
+
+    # The live session signs in without a password, so there is nothing to
+    # open a wallet with. Left on, the wallet service answers the first
+    # program that asks for it with a set-up wizard, and holds that program
+    # up while it waits: ML Studio took minutes to appear. This file is
+    # part of the live image only. An installed system has no such file,
+    # and opens its wallet with the password given at sign-in.
+    mkdir -p config/includes.chroot/etc/xdg
+    printf '[Wallet]\nEnabled=false\n' > config/includes.chroot/etc/xdg/kwalletrc
 fi
 
 # Disk installer (distro/installer): the script, the package lists it reads
 # and the Zernel packages built above, which it installs on the target so
 # an installed system matches this image. It is zernel-disk-install because
-# zernel-install is the ML tools wrapper.
+# `zernel install` is the command that adds ML tools.
 INSTALLER_DIR=config/includes.chroot/opt/zernel/installer
 mkdir -p "$INSTALLER_DIR/packages" "$INSTALLER_DIR/debs"
 cp "$REPO_ROOT/distro/installer/zernel-disk-install.sh" config/includes.chroot/usr/local/bin/zernel-disk-install
@@ -306,6 +329,53 @@ systemctl enable zernel-scheduler.service || true
     echo "ERROR: zernel-pqcd does not run in the image" >&2
     exit 1
 }
+# The same for its console, on the images that have one.
+if [ -e /usr/local/bin/zernel-readiness-center ]; then
+    /usr/local/bin/zernel-readiness-center --version > /dev/null || {
+        echo "ERROR: zernel-readiness-center does not run in the image" >&2
+        exit 1
+    }
+fi
+# Zernel ML Studio, on the images that have the editor: every part is where
+# the editor looks for it, its launcher has taken the place of VSCodium's,
+# and the scripts of the Zernel extension are at least well-formed.
+if [ -d /usr/share/codium ]; then
+    EXTENSIONS=/usr/share/codium/resources/app/extensions
+    for part in zernel-ml-studio zernel-editor-look ms-python.python ms-python.debugpy \
+        ms-toolsai.jupyter ms-toolsai.jupyter-renderers; do
+        [ -f "$EXTENSIONS/$part/package.json" ] || {
+            echo "ERROR: the editor extension $part is not in the image" >&2
+            exit 1
+        }
+    done
+    grep -q '^Name=Zernel ML Studio$' /usr/share/applications/com.visualstudio.CodeOSS.desktop || {
+        echo "ERROR: the launcher of the editor is not the Zernel ML Studio one" >&2
+        exit 1
+    }
+    if command -v node > /dev/null; then
+        while read -r script; do
+            node --check "$script" || {
+                echo "ERROR: $script does not parse" >&2
+                exit 1
+            }
+        done < <(find "$EXTENSIONS/zernel-ml-studio" -name '*.js')
+    fi
+    python3 -c 'import ipykernel' || {
+        echo "ERROR: notebooks have no Python kernel in the image (python3-ipykernel)" >&2
+        exit 1
+    }
+    # The editor keeps its own font cache, in another format than the
+    # system's. zernel-ml-studio builds it when it is installed. Every font
+    # is in place by now, so build it once more, and say what is there:
+    # without it the first start of the editor on the live image takes
+    # more than a minute and a half.
+    /usr/lib/zernel-ml-studio/warm-font-cache || true
+    FORMATS="$(find /var/cache/fontconfig -name '*.cache-*' | sed 's/.*\.cache-/cache-/' | sort | uniq -c | tr -s ' ' | tr '\n' ';')"
+    echo "Zernel: font caches in the image:${FORMATS}"
+    if [ "$(find /var/cache/fontconfig -name '*.cache-*' | sed 's/.*\.cache-//' | sort -u | wc -l)" -lt 2 ]; then
+        echo "WARNING: the editor's font cache was not built. Its first start will be slow." >&2
+    fi
+fi
 HOOK
 chmod +x config/hooks/live/02-zernel-services.hook.chroot
 

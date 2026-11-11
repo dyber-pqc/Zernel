@@ -4,5 +4,7 @@ target/
 .claude/
 docs/
 *.iso
+**/*.iso
+**/node_modules/
 *.md
 !README.md

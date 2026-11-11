@@ -22,7 +22,7 @@ FROM debian:trixie
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     live-build debootstrap squashfs-tools \
-    apt-utils bzip2 cpio file rsync wget xz-utils \
+    apt-utils bzip2 cpio file rsync wget xz-utils unzip \
     curl git ca-certificates \
     build-essential pkg-config libssl-dev \
     debian-archive-keyring \

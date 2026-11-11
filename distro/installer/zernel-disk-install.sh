@@ -12,8 +12,8 @@
 #   /opt/zernel/installer/packages/   the package lists from distro/packages
 #   /opt/zernel/installer/debs/       the Zernel packages built for the ISO
 #
-# This is not zernel-install. That name belongs to the ML tools wrapper
-# behind "zernel install <tool>" (distro/scripts/zernel-install).
+# This is not "zernel install". That command adds ML tools for a user
+# (zernel-cli/src/commands/install.rs).
 #
 # Usage: sudo zernel-disk-install
 #
@@ -325,7 +325,7 @@ PQCD_BUS_FILES="/usr/share/dbus-1/system-services/org.dyber.zernel.Pqcd.service
 /usr/share/polkit-1/actions/org.dyber.zernel.pqcd.policy"
 
 for file in /usr/local/bin/zernel /usr/local/bin/zerneld /usr/local/bin/zernel-scheduler \
-    /usr/local/bin/zernel-pqcd /usr/local/bin/zernel-install /opt/zernel/setup-ml-stack.sh \
+    /usr/local/bin/zernel-pqcd \
     /etc/sysctl.d/99-zernel.conf /lib/systemd/system/zerneld.service \
     /lib/systemd/system/zernel-scheduler.service /lib/systemd/system/zernel-pqcd.service \
     $PQCD_BUS_FILES; do
@@ -674,9 +674,9 @@ in_target apt-get clean
 # Step 6: Zernel components
 # ============================================================
 step "Installing Zernel components..."
-# The parts of the live image that are not packages: binaries, services,
-# kernel tuning and the ML stack setup script.
-for binary in zernel zerneld zernel-scheduler zernel-pqcd zernel-install; do
+# The parts of the live image that are not packages: binaries, services
+# and kernel tuning.
+for binary in zernel zerneld zernel-scheduler zernel-pqcd; do
     install -D -m 0755 "/usr/local/bin/$binary" "$MOUNT/usr/local/bin/$binary"
 done
 if [ -e /usr/local/bin/zernel-dashboard ]; then
@@ -696,8 +696,16 @@ for file in $PQCD_BUS_FILES; do
     install -D -m 0644 "$file" "$MOUNT$file"
 done
 
+# Its console, where the target gets the desktop and this image has it.
+READINESS_ENTRY=/usr/share/applications/org.dyber.zernel.readiness-center.desktop
+if [ "$PROFILE" = "desktop" ] && [ -e /usr/local/bin/zernel-readiness-center ]; then
+    install -D -m 0755 /usr/local/bin/zernel-readiness-center "$MOUNT/usr/local/bin/zernel-readiness-center"
+    if [ -e "$READINESS_ENTRY" ]; then
+        install -D -m 0644 "$READINESS_ENTRY" "$MOUNT$READINESS_ENTRY"
+    fi
+fi
+
 install -D -m 0644 /etc/sysctl.d/99-zernel.conf "$MOUNT/etc/sysctl.d/99-zernel.conf"
-install -D -m 0755 /opt/zernel/setup-ml-stack.sh "$MOUNT/opt/zernel/setup-ml-stack.sh"
 mkdir -p "$MOUNT/etc/zernel"
 
 # The NVIDIA repository is only configured, with its own signing key, as on
@@ -847,4 +855,3 @@ echo "After reboot, log in as ${USERNAME}:"
 echo "  zernel doctor            verify your environment"
 echo "  zernel watch             GPU monitoring dashboard"
 echo "  zernel install --list    ML tools you can add (PyTorch, Ollama, Jupyter, ...)"
-echo "  sudo /opt/zernel/setup-ml-stack.sh    install the full ML stack"
