@@ -112,6 +112,21 @@ The report is not open to every remote login because it names each account's key
 
 Every fix applied or taken out, and every attempt that failed, is recorded with the time and the user who asked: `zernel pqc history`.
 
+## The Readiness Center
+
+`zernel-readiness-center`, "Quantum Readiness Center" in the launcher, is the desktop console of the service. It is laid out like a server management console:
+
+- **Dashboard**: what to do next as numbered steps, the readiness score, the one thing that needs attention, and a tile for each area with the state of every finding in it.
+- **All Findings**, and one page for each area: a table with a filter, and below it what was measured for the selected finding, what to do, and its fix.
+- **Keys and Certificates**: every public key and certificate the scan found.
+- **Changes**: every fix applied or taken out with who asked, and the score of each scan.
+
+A fix is applied from a finding. The console first shows what the fix changes and what may stop working, then the service asks for an administrator's password. Taking a fix out works the same way.
+
+The console holds no logic about cryptography: it draws what the service reports. Where the service is not running it scans directly with the user's own rights, says so at the top of every page, and offers no fix.
+
+It is built with egui, the toolkit of QuantaWatch Desktop (Dyber's posture management product), so that QuantaWatch's pages can be brought into it. Network scanning, the CycloneDX inventory, the mapping to standards and the migration plan are not in it yet: each comes in once it shows only what was measured.
+
 ## For programs
 
 The service is on the system bus and is started on first use.
@@ -149,3 +164,5 @@ busctl call org.dyber.zernel.Pqcd /org/dyber/zernel/Pqcd org.dyber.zernel.Pqcd1 
 | `/usr/share/dbus-1/system.d/org.dyber.zernel.Pqcd.conf` | Who may own the name |
 | `/usr/share/polkit-1/actions/org.dyber.zernel.pqcd.policy` | The two actions |
 | `/var/lib/zernel-pqcd/pqcd.db` | Scans and the record of changes. The newest 500 scans are kept |
+| `/usr/local/bin/zernel-readiness-center` | The Readiness Center (desktop images) |
+| `/usr/share/applications/org.dyber.zernel.readiness-center.desktop` | Its entry in the launcher |

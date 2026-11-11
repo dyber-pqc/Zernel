@@ -5,6 +5,7 @@ members = [
     "zernel-ebpf",
     "zernel-cli",
     "zernel-pqcd",
+    "zernel-desktop/apps/readiness-center",
     "zernel-dashboard",
     "tests",
 ]

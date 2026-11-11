@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Quantum Readiness Center
+GenericName=Post-quantum readiness
+Comment=See what a quantum computer could break on this machine, and fix what can be fixed
+Exec=zernel-readiness-center
+Icon=zernel-readiness-center
+Categories=System;Security;
+Keywords=pqc;quantum;security;ssh;tls;keys;certificates;
+StartupNotify=true
+StartupWMClass=org.dyber.zernel.readiness-center

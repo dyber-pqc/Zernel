@@ -145,6 +145,9 @@ zernel/
 |   |   `-- client.rs          # How zernel-cli and the apps ask it
 |   |-- system/                # systemd unit, D-Bus and polkit files
 |   `-- Cargo.toml
+|-- zernel-desktop/apps/
+|   `-- readiness-center/      # Desktop console of zernel-pqcd (egui)
+|       `-- src/               # theme, widgets, one file for each page
 |-- distro/                    # Layers 1-2
 |   |-- kernel/config/         # ML-optimized kernel .config
 |   |-- sysctl/                # /etc/sysctl.d/99-zernel.conf
