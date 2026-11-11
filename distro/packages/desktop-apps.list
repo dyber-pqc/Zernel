@@ -21,3 +21,8 @@ git
 curl
 wget
 vim
+
+# The Python kernel that notebooks in Zernel ML Studio run on. The editor
+# itself and its extensions are not in the distribution's archive: the ISO
+# build fetches and packages them (distro/scripts/fetch-editor.sh).
+python3-ipykernel

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Before the files of this package are put in place: move the launcher of
+# VSCodium aside, so that the one in this package can take its name. dpkg
+# keeps the record, puts later versions of VSCodium's launcher aside as
+# well, and gives it back when this package is removed (postrm).
+set -e
+
+LAUNCHER=/usr/share/applications/com.visualstudio.CodeOSS.desktop
+
+case "$1" in
+    install | upgrade)
+        dpkg-divert --package zernel-ml-studio --add --rename \
+            --divert "$LAUNCHER.vscodium" "$LAUNCHER"
+        ;;
+esac
+
+#DEBHELPER#

@@ -1,0 +1,14 @@
+#!/bin/sh
+# After the files of this package are gone: give VSCodium its launcher back.
+set -e
+
+LAUNCHER=/usr/share/applications/com.visualstudio.CodeOSS.desktop
+
+case "$1" in
+    remove | purge | abort-install)
+        dpkg-divert --package zernel-ml-studio --remove --rename \
+            --divert "$LAUNCHER.vscodium" "$LAUNCHER"
+        ;;
+esac
+
+#DEBHELPER#

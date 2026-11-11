@@ -1,0 +1,219 @@
+# Zernel ML Studio
+
+> Copyright (C) 2026 Dyber, Inc.
+
+Zernel ML Studio is the code editor of the Zernel desktop image, made for
+people who train and serve models. It is the VSCodium editor with two
+Zernel extensions, plus Python and notebook support, all installed for
+every user. Find it in the launcher as **Zernel ML Studio**.
+
+## What it adds to the editor
+
+Everything is in the **Zernel ML Studio** pane.
+
+| List | What it shows | Where it comes from |
+|---|---|---|
+| Runs | The runs `zernel run` recorded, each with its state in words | `zernel exp list --json` |
+| Datasets | The `.csv`, `.tsv`, `.jsonl` and `.ndjson` files of the open folder | The folder |
+| GPU memory | Memory in use on each GPU, or why there are no figures | `zerneld` |
+| Models | Checkpoints kept with `zernel model save` | `zernel model list --json` |
+| Model servers | Servers that answer on this machine or were added, and their models | The servers |
+
+**Run File as Experiment** starts the open Python file with `zernel run`
+in the terminal and opens the page of the run beside the code. The page
+draws every metric over the run while it is going, lists the last values
+and the settings the script was started with, and opens the log. For a run
+that failed it shows the end of the log, where the reason usually is.
+Ctrl+C in the terminal stops a run, which is then listed as Interrupted
+with everything it recorded.
+
+**Compare with Another Run** draws two runs in the same charts and lists
+what each measured last and which settings differ. It does not say which
+run is better: whether lower or higher is good depends on the metric.
+
+**Summarise Dataset** reads a data file from start to end and shows what
+each column holds, how many rows lack a value, rows that are exact copies,
+how often each value of a column appears (the balance of the classes), and
+the first rows. The reading is done by `zernel data profile`.
+
+**Talk to a Model** opens a conversation with a model that a server
+offers. It sends your instructions as the system message, lets you set the
+temperature and the longest reply, shows the reply as it is written, and
+reports its length and speed when the server reports them. A conversation
+can be continued with another model to compare them.
+
+Notebooks (`.ipynb`) open in the editor. Their kernel is the one of the
+system (`python3-ipykernel`), which the Zernel ML environment can see.
+
+## Python and the Zernel ML environment
+
+No ML tools come with the image. `zernel install pytorch` and the like
+put them into one Python environment of the user, `~/.zernel/ml-env`
+([cli.md](cli.md#ml-tools-zernel-install)), and `zernel run` starts
+scripts with it.
+
+ML Studio uses the same environment. As soon as it exists, also when it
+is created while the editor is open, ML Studio makes it the Python
+interpreter of the open folder, so that Run, Debug and the terminal of
+the editor use it. It does this once for each folder: a different
+interpreter chosen afterwards stays chosen. Before the environment
+exists, the interpreter is the Python of the system.
+
+The editor opens a folder it has not seen before in Restricted Mode,
+with Python support switched off, until the folder is trusted (Manage,
+in the bar at the top, then Trust). ML Studio waits for that, and for
+the Python extension to come back, before it chooses the interpreter.
+
+A notebook asks for its kernel the first time it is run. The environment
+is in that list as `ml-env`, under Python Environments.
+
+## Model servers
+
+ML Studio speaks the chat API that Ollama, vLLM, llama.cpp and LM Studio
+share. It looks for them on this machine at their usual ports:
+
+| Server | Address looked at |
+|---|---|
+| Ollama | `http://127.0.0.1:11434/v1` |
+| vLLM | `http://127.0.0.1:8000/v1` |
+| A server on port 8080, such as llama.cpp or `zernel model deploy` | `http://127.0.0.1:8080/v1` |
+| LM Studio | `http://127.0.0.1:1234/v1` |
+
+None of these comes with the image. `zernel install ollama` adds Ollama
+for the user who runs it, as a service that listens on this machine only
+([cli.md](cli.md#ollama)), and `ollama pull <model>` fetches a model for
+it. The server and its models then appear under Model servers without
+anything being set up in the editor.
+
+The chat was tried on the live image with a model fetched this way (a
+small one, on the processor of a virtual machine), and before that only
+against a test server. No other server of the table has been tried.
+
+**Add a Model Server** adds a server somewhere else by its address. Every
+conversation says at the top where its messages go, and marks it when they
+leave the machine or travel unencrypted. A key, when a server needs one,
+is kept with the secrets of the editor under the address it belongs to. It
+is sent only there, and is not written to the settings.
+
+Conversations are kept in their tab. Closing the tab ends them.
+
+## What it does not do
+
+- It is not an AI coding assistant. **Add an AI Assistant** offers to
+  install one (Continue) from the extension registry. That one is a
+  separate project and needs a model you point it at.
+- Parquet files are not summarised yet.
+- Timings of CUDA calls and of data loading are not shown: nothing in
+  Zernel measures them (see [ml-audit.md](ml-audit.md)).
+- The window icon and the About box of the editor say VSCodium. The
+  editor itself is VSCodium, not changed.
+- There is no toolbar under the menu. The editor has no place for one.
+
+## How it is put together
+
+| Part | Where | Licence |
+|---|---|---|
+| Zernel ML Studio extension | `zernel-desktop/apps/ml-studio/extension` | Zernel Enterprise |
+| Zernel look for the editor (colours, arrangement) | `zernel-desktop/apps/ml-studio/look` | Zernel Enterprise |
+| Packaging of the two, the launcher | `zernel-desktop/apps/ml-studio/debian` | Zernel Enterprise |
+| VSCodium | Fetched by `distro/scripts/fetch-editor.sh` | MIT |
+| Python, Python Debugger, Jupyter, Jupyter Notebook Renderers | Fetched by the same script from the Open VSX registry | MIT |
+
+The extension keeps no data and decides nothing about runs or datasets.
+`zernel` records and reads them and answers in JSON
+([cli.md](cli.md#json-output)), and the extension shows the answers. It is
+plain JavaScript with no build step and nothing to download at run time.
+Its tests run with `npm test` in its folder.
+
+On the image the pieces are three packages:
+
+| Package | Holds |
+|---|---|
+| `codium` | VSCodium, as its project publishes it |
+| `zernel-ml-studio` | The two Zernel extensions, the launcher, the settings a new user starts with, and the helper that builds the editor's font cache |
+| `zernel-editor-addons` | The Python and Jupyter extensions, unpacked and not changed, with their licence files |
+
+`zernel-ml-studio` puts its launcher in the place of VSCodium's with
+`dpkg-divert`, so there is one entry in the launcher and the desktop still
+matches the windows of the editor to it. Removing the package gives the
+VSCodium launcher back.
+
+### The first start
+
+Three things would spoil the first start of the editor, and each is dealt
+with where it arises.
+
+**Fonts.** The editor carries its own copy of the font library, whose
+cache has another format than the system's. With no cache in its format
+it reads every font on the machine before it shows a window: more than a
+minute and a half on the live image, which has about 800 MB of fonts.
+`zernel-ml-studio` builds that cache for all users when it is installed,
+and again whenever fonts or the editor change (a dpkg trigger that runs
+`/usr/lib/zernel-ml-studio/warm-font-cache`). The ISO build reports the
+cache formats it finds and warns when the editor's is missing.
+
+A font cache is good only while its folder of fonts has the time the
+cache remembers. Packing a live image sets every file time later than the
+start of the build back to that start, so a cache built in between would
+be thrown away on the first start. The build announces that moment in
+`SOURCE_DATE_EPOCH`, and the helper passes it on to the editor's font
+library, which then remembers that time instead of the real one.
+
+**The look.** The editor draws its first window before it has read its
+extensions, so defaults that an extension brings arrive a moment late. The
+choices that are visible at once (colours, arrangement, the title, no
+welcome page of VSCodium, no empty pane) are therefore also in the
+settings a new user starts with, `/etc/skel/.config/VSCodium/User/settings.json`.
+
+Before it has read any theme, the editor fills its window with a plain
+colour, dark unless told otherwise. Those settings tell it to follow the
+desktop (`window.autoDetectColorScheme`), which is light, so the empty
+window is light as well and the Zernel colours follow without a dark
+moment in between. There is one Zernel theme so far, a light one, and it
+is named as the choice for a dark desktop too. On a desktop switched to
+dark colours the empty window is therefore dark for a moment before the
+light theme appears.
+
+One step remains on the very first start of a user. The editor knows the
+colours of a theme only once it has read its extensions, and remembers
+them from then on. The first time, it shows its own plain light colours
+(a grey title bar and a purple status bar) for a few seconds before the
+Zernel colours.
+
+**The wallet.** The editor asks the desktop's wallet for a place to keep
+secrets. The live session signs in without a password, so there is
+nothing to open a wallet with, and the wallet service would answer with a
+set-up wizard and hold the editor up while it waits. The live image
+therefore turns the wallet off (`/etc/xdg/kwalletrc`, written by
+`build-iso.sh`). That file is not part of an installed system, which
+opens its wallet with the password given at sign-in.
+
+With the wallet off, the editor has nowhere safe to keep a secret. A key
+entered for a model server in the live session is held in memory, is not
+written to disk, and is gone when the editor is closed. The editor says so
+with a notice about the keyring the first time a key is entered.
+
+On the live image in a virtual machine, the first start after booting
+showed the window after 6 to 18 seconds and the first-start guide after 14
+to 28, depending on how much of the disc had been read by then. Later
+starts take about five seconds.
+
+The editor and the add-ons are named by version and SHA-256 in
+`fetch-editor.sh`, and a download that does not match is refused. Moving
+to a newer release means changing both there, after reading its licence.
+The image has no package source for VSCodium, so the editor is updated by
+a new image, or by hand. Extensions can be updated from the Extensions
+view, which uses the Open VSX registry.
+
+Microsoft's extension marketplace, Pylance and Remote-SSH are not used:
+their terms allow them only in Microsoft's own builds.
+
+## Look
+
+The colours are the Lattice Glass desktop's, from `design/tokens.json`,
+written into a theme by `look/build-theme.js`, which fails if any text is
+too faint to read (4.5 to 1). The arrangement is that of a classic
+development environment: lists on the right, tool tabs above them, the
+menu in the title bar, terminal and output along the bottom. Each of these
+is a default and can be changed in Settings. The other themes of the
+editor, dark ones among them, are still there under Preferences.

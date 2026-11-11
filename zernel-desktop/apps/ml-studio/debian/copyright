@@ -1,0 +1,17 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Zernel ML Studio
+Upstream-Contact: Dyber, Inc. <engineering@dyber.org>
+Source: https://github.com/dyber-pqc/Zernel
+
+Files: *
+Copyright: 2026 Dyber, Inc.
+License: Zernel-Enterprise
+
+License: Zernel-Enterprise
+ This software is the proprietary property of Dyber, Inc. Use,
+ reproduction, modification and distribution require a valid enterprise
+ license agreement with Dyber, Inc.
+ .
+ The full text is the file LICENSE-ENTERPRISE in the Zernel repository,
+ https://github.com/dyber-pqc/Zernel. For licensing inquiries, contact
+ licensing@dyber.org.

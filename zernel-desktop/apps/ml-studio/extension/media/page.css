@@ -1,0 +1,379 @@
+/*
+ * Copyright (C) 2026 Dyber, Inc.
+ *
+ * The page of a run. Every colour and font comes from the theme of the
+ * editor, so the page follows light, dark and high contrast themes.
+ */
+
+:root {
+    --line: var(--vscode-widget-border, var(--vscode-panel-border, rgba(128, 128, 128, 0.35)));
+    --quiet: var(--vscode-descriptionForeground);
+    --a: var(--vscode-charts-blue, #3794ff);
+    --b: var(--vscode-charts-orange, #d18616);
+    --mono: var(--vscode-editor-font-family, monospace);
+}
+
+body {
+    margin: 0;
+    padding: 0;
+    color: var(--vscode-foreground);
+    font-family: var(--vscode-font-family);
+    font-size: var(--vscode-font-size);
+    line-height: 1.45;
+}
+
+main {
+    max-width: 1180px;
+    padding: 20px 28px 48px;
+}
+
+h1,
+h2,
+h3 {
+    margin: 0;
+    font-weight: 600;
+}
+
+h1 {
+    font-size: 1.7em;
+}
+
+h2 {
+    font-size: 1.25em;
+}
+
+h3 {
+    margin: 28px 0 10px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--line);
+    font-size: 1.05em;
+}
+
+p {
+    margin: 0 0 8px;
+}
+
+.quiet {
+    max-width: 70ch;
+    color: var(--quiet);
+}
+
+.note {
+    margin-top: 10px;
+}
+
+.problem {
+    margin: 0 0 16px;
+    padding: 8px 12px;
+    border: 1px solid var(--vscode-inputValidation-warningBorder, var(--line));
+    background: var(--vscode-inputValidation-warningBackground, transparent);
+    color: var(--vscode-inputValidation-warningForeground, var(--vscode-foreground));
+}
+
+/* ----------------------------------------------------------- the head */
+
+.heads.two {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 20px 32px;
+}
+
+.title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+}
+
+.title h1,
+.title h2 {
+    overflow-wrap: anywhere;
+}
+
+.letter {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.55em;
+    height: 1.55em;
+    border: 2px solid var(--a);
+    border-radius: 3px;
+    font-weight: 600;
+}
+
+.letter-b {
+    border-color: var(--b);
+    border-style: dashed;
+}
+
+.state {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 1px 9px 1px 7px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    font-size: 0.92em;
+    white-space: nowrap;
+}
+
+.state .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--quiet);
+}
+
+.state-running .dot {
+    background: var(--vscode-charts-blue, #3794ff);
+    animation: pulse 1.6s ease-in-out infinite;
+}
+
+.state-done .dot {
+    background: var(--vscode-testing-iconPassed, #73c991);
+}
+
+.state-failed .dot {
+    background: var(--vscode-testing-iconFailed, #f14c4c);
+}
+
+.state-interrupted .dot {
+    background: var(--vscode-charts-yellow, #cca700);
+}
+
+@keyframes pulse {
+    50% {
+        opacity: 0.3;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .state-running .dot {
+        animation: none;
+    }
+}
+
+.id {
+    margin-top: 2px;
+    color: var(--quiet);
+    font-family: var(--mono);
+    font-size: 0.9em;
+    user-select: all;
+}
+
+.facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 36px;
+    margin: 14px 0 0;
+}
+
+.facts dt {
+    color: var(--quiet);
+    font-size: 0.9em;
+}
+
+.facts dd {
+    max-width: 44ch;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 14px;
+}
+
+button {
+    padding: 4px 11px;
+    border: 1px solid var(--vscode-button-border, transparent);
+    border-radius: 2px;
+    background: var(--vscode-button-secondaryBackground);
+    color: var(--vscode-button-secondaryForeground);
+    font: inherit;
+    cursor: pointer;
+}
+
+button:hover {
+    background: var(--vscode-button-secondaryHoverBackground);
+}
+
+button:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: 2px;
+}
+
+/* ---------------------------------------------------------- the charts */
+
+.charts {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+    gap: 14px;
+}
+
+.chart {
+    min-width: 0;
+    padding: 10px 0 4px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+}
+
+.chart-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0 12px 4px;
+}
+
+.chart-head .name {
+    font-weight: 600;
+}
+
+.latest,
+.readout {
+    font-family: var(--mono);
+    font-size: 0.92em;
+    font-variant-numeric: tabular-nums;
+    white-space: pre;
+}
+
+.readout {
+    padding: 0 12px;
+    overflow: hidden;
+    color: var(--quiet);
+    text-overflow: ellipsis;
+}
+
+svg {
+    display: block;
+}
+
+.grid {
+    stroke: var(--line);
+    stroke-width: 1;
+    shape-rendering: crispEdges;
+}
+
+.tick {
+    fill: var(--quiet);
+    font-family: var(--vscode-font-family);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+
+.line {
+    fill: none;
+    stroke-width: 1.75;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+
+.line-a {
+    stroke: var(--a);
+}
+
+.line-b {
+    stroke: var(--b);
+    stroke-dasharray: 6 3;
+}
+
+.point-a {
+    fill: var(--a);
+}
+
+.point-b {
+    fill: var(--b);
+}
+
+.rule {
+    stroke: var(--vscode-foreground);
+    stroke-width: 1;
+    opacity: 0.45;
+    shape-rendering: crispEdges;
+}
+
+.hover {
+    fill: transparent;
+    cursor: crosshair;
+}
+
+.legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    margin-bottom: 10px;
+    white-space: pre;
+}
+
+.key {
+    display: inline-block;
+    width: 22px;
+    border-top: 2px solid var(--a);
+}
+
+.key-b {
+    margin-left: 18px;
+    border-top: 2px dashed var(--b);
+}
+
+.log-end {
+    max-height: 22em;
+    margin: 0;
+    padding: 10px 12px;
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--vscode-testing-iconFailed, #f14c4c);
+    border-radius: 4px;
+    background: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.1));
+    font-family: var(--mono);
+    font-size: 0.95em;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+/* ---------------------------------------------------------- the tables */
+
+table {
+    border-collapse: collapse;
+    min-width: min(100%, 420px);
+}
+
+th,
+td {
+    padding: 4px 28px 4px 0;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+    vertical-align: baseline;
+}
+
+thead th {
+    color: var(--quiet);
+    font-size: 0.9em;
+    font-weight: 400;
+}
+
+tbody th {
+    font-weight: 400;
+}
+
+.value {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+
+thead .value {
+    font-family: inherit;
+}
+
+.none,
+tr.same {
+    color: var(--quiet);
+}

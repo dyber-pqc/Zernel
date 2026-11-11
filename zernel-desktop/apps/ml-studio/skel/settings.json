@@ -1,0 +1,26 @@
+{
+    // Zernel ML Studio: how the editor looks when a new user first starts it.
+    //
+    // The same choices are defaults of the "Zernel look for the editor"
+    // extension. They are repeated here because the editor draws its first
+    // window before it has read its extensions: without this file, a first
+    // start shows the stock dark arrangement for a moment, the welcome page
+    // of VSCodium, and an empty pane beside the code. Change anything here,
+    // or in Settings.
+    "workbench.colorTheme": "Zernel Lattice",
+    // Following the desktop makes the window light from its very first frame,
+    // before the theme itself has been read. There is one Zernel theme so far,
+    // so it is the choice for a dark desktop as well.
+    "window.autoDetectColorScheme": true,
+    "workbench.preferredLightColorTheme": "Zernel Lattice",
+    "workbench.preferredDarkColorTheme": "Zernel Lattice",
+    "workbench.sideBar.location": "right",
+    "workbench.activityBar.location": "top",
+    "workbench.secondarySideBar.defaultVisibility": "hidden",
+    "workbench.startupEditor": "none",
+    "workbench.layoutControl.enabled": false,
+    "window.titleBarStyle": "custom",
+    "window.menuBarVisibility": "classic",
+    "window.commandCenter": false,
+    "window.title": "${dirty}${activeEditorShort}${separator}${rootName}${separator}Zernel ML Studio"
+}

@@ -1,0 +1,32 @@
+Source: zernel-ml-studio
+Section: devel
+Priority: optional
+Maintainer: "Dyber, Inc." <engineering@dyber.org>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://dyber.org
+Vcs-Browser: https://github.com/dyber-pqc/Zernel
+Vcs-Git: https://github.com/dyber-pqc/Zernel.git
+
+Package: zernel-ml-studio
+Architecture: all
+Pre-Depends: ${misc:Pre-Depends}
+Depends: ${misc:Depends}, codium
+Recommends: fonts-b612, python3, zernel-desktop-theme, zernel-editor-addons
+Description: Zernel ML Studio, a code editor for machine learning work
+ Zernel ML Studio is the VSCodium editor with two Zernel extensions,
+ installed for every user of the machine.
+ .
+ The first adds what someone training models needs next to the code: the
+ runs that zernel recorded, each with its metrics over time, its settings
+ and its log; a comparison of two runs; a summary of a data file with
+ what is missing, what repeats and how the classes are balanced;
+ conversations with the models served on this machine or elsewhere; the
+ models kept with zernel; and the GPU memory zerneld measures.
+ .
+ The second gives the editor the Zernel Lattice colours and arrangement.
+ .
+ The package replaces the launcher of VSCodium with one named Zernel ML
+ Studio. The editor itself is not changed. Removing this package gives the
+ VSCodium launcher back.

@@ -1,0 +1,13 @@
+extension/extension.js   usr/share/codium/resources/app/extensions/zernel-ml-studio
+extension/package.json   usr/share/codium/resources/app/extensions/zernel-ml-studio
+extension/LICENSE.txt    usr/share/codium/resources/app/extensions/zernel-ml-studio
+extension/README.md      usr/share/codium/resources/app/extensions/zernel-ml-studio
+extension/src            usr/share/codium/resources/app/extensions/zernel-ml-studio
+extension/media          usr/share/codium/resources/app/extensions/zernel-ml-studio
+look/package.json        usr/share/codium/resources/app/extensions/zernel-editor-look
+look/LICENSE.txt         usr/share/codium/resources/app/extensions/zernel-editor-look
+look/README.md           usr/share/codium/resources/app/extensions/zernel-editor-look
+look/themes              usr/share/codium/resources/app/extensions/zernel-editor-look
+launcher/com.visualstudio.CodeOSS.desktop  usr/share/applications
+skel/settings.json       etc/skel/.config/VSCodium/User
+lib/warm-font-cache      usr/lib/zernel-ml-studio

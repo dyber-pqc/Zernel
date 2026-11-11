@@ -1,0 +1,5 @@
+# Fonts were added or removed, the editor was replaced, or this package asks
+# itself (postinst): build the font cache of the editor again.
+interest-noawait /usr/share/fonts
+interest-noawait /usr/share/codium/codium
+interest-noawait zernel-ml-studio-fonts

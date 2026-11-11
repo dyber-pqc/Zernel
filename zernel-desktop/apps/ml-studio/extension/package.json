@@ -1,0 +1,618 @@
+{
+  "name": "zernel-ml-studio",
+  "displayName": "Zernel ML Studio",
+  "description": "Runs, metrics, datasets, models and GPU memory of this machine, and conversations with the models you serve, next to your code.",
+  "version": "0.1.0",
+  "publisher": "dyber",
+  "license": "SEE LICENSE IN LICENSE.txt",
+  "private": true,
+  "homepage": "https://dyber.org",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dyber-pqc/Zernel.git",
+    "directory": "zernel-desktop/apps/ml-studio/extension"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Machine Learning",
+    "Data Science",
+    "Visualization"
+  ],
+  "keywords": [
+    "zernel",
+    "experiments",
+    "training",
+    "gpu",
+    "metrics"
+  ],
+  "main": "./extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onWebviewPanel:zernel.run",
+    "onWebviewPanel:zernel.dataset"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Runs, models and GPU memory are shown. Running a file as an experiment is off until you trust the folder."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "zernel",
+          "title": "Zernel ML Studio",
+          "icon": "media/ml-studio.svg"
+        }
+      ]
+    },
+    "views": {
+      "zernel": [
+        {
+          "id": "zernel.runs",
+          "name": "Runs",
+          "contextualTitle": "Zernel runs"
+        },
+        {
+          "id": "zernel.datasets",
+          "name": "Datasets",
+          "contextualTitle": "Zernel datasets",
+          "visibility": "collapsed"
+        },
+        {
+          "id": "zernel.gpus",
+          "name": "GPU memory",
+          "contextualTitle": "Zernel GPU memory"
+        },
+        {
+          "id": "zernel.models",
+          "name": "Models",
+          "contextualTitle": "Zernel models",
+          "visibility": "collapsed"
+        },
+        {
+          "id": "zernel.servers",
+          "name": "Model servers",
+          "contextualTitle": "Zernel model servers"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "zernel.runs",
+        "contents": "Loading runs.",
+        "when": "zernel.runs == 'loading'"
+      },
+      {
+        "view": "zernel.runs",
+        "contents": "No runs yet.\nA run is a script started with zernel run. What it prints, its metrics and its settings are recorded.\n[Run the open file](command:zernel.runFile)\n[Show me how](command:zernel.openWalkthrough)",
+        "when": "zernel.runs == 'empty'"
+      },
+      {
+        "view": "zernel.runs",
+        "contents": "The zernel command was not found on this machine.\nML Studio shows what zernel records, so there is nothing to show without it. If it is installed somewhere unusual, set its path.\n[Open the setting](command:zernel.openSettings)",
+        "when": "zernel.runs == 'missing'"
+      },
+      {
+        "view": "zernel.runs",
+        "contents": "The zernel command on this machine is older than ML Studio needs: it cannot list runs as JSON. Update Zernel, then refresh.\n[Refresh](command:zernel.refresh)",
+        "when": "zernel.runs == 'old'"
+      },
+      {
+        "view": "zernel.runs",
+        "contents": "The runs could not be read. The reason is in the Zernel ML Studio output.\n[Show the output](command:zernel.showOutput)\n[Try again](command:zernel.refresh)",
+        "when": "zernel.runs == 'error'"
+      },
+      {
+        "view": "zernel.gpus",
+        "contents": "Asking zerneld.",
+        "when": "zernel.gpus == 'loading'"
+      },
+      {
+        "view": "zernel.gpus",
+        "contents": "GPU telemetry is off.\nzerneld is not running. It needs the NVIDIA driver, and starts by itself once the driver is installed.\n[Check this machine](command:zernel.doctor)",
+        "when": "zernel.gpus == 'off'"
+      },
+      {
+        "view": "zernel.gpus",
+        "contents": "No NVIDIA driver on this machine.\nzerneld is running and found no driver, so there are no GPU figures. Nothing is made up in their place.",
+        "when": "zernel.gpus == 'no-driver'"
+      },
+      {
+        "view": "zernel.gpus",
+        "contents": "Figures of unknown origin are not shown.\nThe zerneld on this machine does not say where its figures come from, so they are not shown as measurements. Update Zernel.",
+        "when": "zernel.gpus == 'unlabelled'"
+      },
+      {
+        "view": "zernel.models",
+        "contents": "No models saved.\nKeep a checkpoint with a name and a tag:\nzernel model save ./checkpoint --name my-model --tag v1",
+        "when": "zernel.models == 'empty'"
+      },
+      {
+        "view": "zernel.models",
+        "contents": "The zernel command was not found on this machine.",
+        "when": "zernel.models == 'missing'"
+      },
+      {
+        "view": "zernel.models",
+        "contents": "The models could not be read. The reason is in the Zernel ML Studio output.\n[Show the output](command:zernel.showOutput)",
+        "when": "zernel.models == 'error' || zernel.models == 'old'"
+      },
+      {
+        "view": "zernel.servers",
+        "contents": "Looking for model servers.",
+        "when": "zernel.servers == 'loading'"
+      },
+      {
+        "view": "zernel.servers",
+        "contents": "No model server is answering.\nML Studio looks on this machine for Ollama, vLLM, llama.cpp and LM Studio, which is how a model you trained is usually served. Start one and it appears here with its models.\n[Add a server somewhere else](command:zernel.chat.addServer)\nTo run models on this machine: zernel install ollama",
+        "when": "zernel.servers == 'none'"
+      },
+      {
+        "view": "zernel.datasets",
+        "contents": "Looking for data files.",
+        "when": "zernel.datasets == 'loading'"
+      },
+      {
+        "view": "zernel.datasets",
+        "contents": "No data files in this folder.\nML Studio summarises .csv, .tsv, .jsonl and .ndjson files: what each column holds, what is missing, rows that are copies, and how often each label appears. Parquet files are not read yet.\n[Summarise a file](command:zernel.dataset.open)",
+        "when": "zernel.datasets == 'empty'"
+      },
+      {
+        "view": "zernel.datasets",
+        "contents": "Open a folder to list its data files here, or pick one file.\n[Summarise a file](command:zernel.dataset.open)",
+        "when": "zernel.datasets == 'no-folder'"
+      }
+    ],
+    "commands": [
+      {
+        "command": "zernel.runFile",
+        "title": "Run File as Experiment",
+        "category": "Zernel",
+        "icon": "$(beaker)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "zernel.refresh",
+        "title": "Refresh",
+        "category": "Zernel",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "zernel.showRun",
+        "title": "Open Run",
+        "category": "Zernel"
+      },
+      {
+        "command": "zernel.openLog",
+        "title": "Open Log",
+        "category": "Zernel",
+        "icon": "$(output)"
+      },
+      {
+        "command": "zernel.compareRuns",
+        "title": "Compare with Another Run",
+        "category": "Zernel",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "zernel.copyRunId",
+        "title": "Copy Run ID",
+        "category": "Zernel"
+      },
+      {
+        "command": "zernel.deleteRun",
+        "title": "Delete Run",
+        "category": "Zernel",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "zernel.revealModel",
+        "title": "Open Model Folder",
+        "category": "Zernel"
+      },
+      {
+        "command": "zernel.copyModelPath",
+        "title": "Copy Model Path",
+        "category": "Zernel"
+      },
+      {
+        "command": "zernel.doctor",
+        "title": "Check This Machine (zernel doctor)",
+        "category": "Zernel"
+      },
+      {
+        "command": "zernel.setupPython",
+        "title": "Add Python and Notebook Support",
+        "category": "Zernel"
+      },
+      {
+        "command": "zernel.setupAssistant",
+        "title": "Add an AI Assistant",
+        "category": "Zernel"
+      },
+      {
+        "command": "zernel.openWalkthrough",
+        "title": "Get Started",
+        "category": "Zernel"
+      },
+      {
+        "command": "zernel.openSettings",
+        "title": "Open Settings",
+        "category": "Zernel"
+      },
+      {
+        "command": "zernel.showOutput",
+        "title": "Show Output",
+        "category": "Zernel"
+      },
+      {
+        "command": "zernel.chat.open",
+        "title": "Talk to a Model",
+        "category": "Zernel",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "zernel.chat.addServer",
+        "title": "Add a Model Server",
+        "category": "Zernel",
+        "icon": "$(add)"
+      },
+      {
+        "command": "zernel.chat.removeServer",
+        "title": "Remove Model Server",
+        "category": "Zernel"
+      },
+      {
+        "command": "zernel.chat.setKey",
+        "title": "Set the Key of a Model Server",
+        "category": "Zernel"
+      },
+      {
+        "command": "zernel.dataset.open",
+        "title": "Summarise Dataset",
+        "category": "Zernel",
+        "icon": "$(table)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "zernel.runFile",
+          "when": "view == zernel.runs",
+          "group": "navigation@1"
+        },
+        {
+          "command": "zernel.refresh",
+          "when": "view == zernel.runs || view == zernel.models || view == zernel.gpus || view == zernel.servers || view == zernel.datasets",
+          "group": "navigation@2"
+        },
+        {
+          "command": "zernel.doctor",
+          "when": "view == zernel.runs || view == zernel.gpus",
+          "group": "more@1"
+        },
+        {
+          "command": "zernel.chat.open",
+          "when": "view == zernel.servers",
+          "group": "navigation@0"
+        },
+        {
+          "command": "zernel.chat.addServer",
+          "when": "view == zernel.servers",
+          "group": "navigation@1"
+        },
+        {
+          "command": "zernel.dataset.open",
+          "when": "view == zernel.datasets",
+          "group": "navigation@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "zernel.openLog",
+          "when": "view == zernel.runs && viewItem =~ /^run/",
+          "group": "inline@1"
+        },
+        {
+          "command": "zernel.compareRuns",
+          "when": "view == zernel.runs && viewItem =~ /^run/",
+          "group": "inline@2"
+        },
+        {
+          "command": "zernel.showRun",
+          "when": "view == zernel.runs && viewItem =~ /^run/",
+          "group": "1_open@1"
+        },
+        {
+          "command": "zernel.openLog",
+          "when": "view == zernel.runs && viewItem =~ /^run/",
+          "group": "1_open@2"
+        },
+        {
+          "command": "zernel.compareRuns",
+          "when": "view == zernel.runs && viewItem =~ /^run/",
+          "group": "1_open@3"
+        },
+        {
+          "command": "zernel.copyRunId",
+          "when": "view == zernel.runs && viewItem =~ /^run/",
+          "group": "2_copy@1"
+        },
+        {
+          "command": "zernel.deleteRun",
+          "when": "view == zernel.runs && viewItem == run.finished",
+          "group": "9_delete@1"
+        },
+        {
+          "command": "zernel.revealModel",
+          "when": "view == zernel.models && viewItem == model",
+          "group": "1_open@1"
+        },
+        {
+          "command": "zernel.copyModelPath",
+          "when": "view == zernel.models && viewItem == model",
+          "group": "2_copy@1"
+        },
+        {
+          "command": "zernel.chat.open",
+          "when": "view == zernel.servers && viewItem == chatModel",
+          "group": "inline@1"
+        },
+        {
+          "command": "zernel.chat.setKey",
+          "when": "view == zernel.servers && viewItem == chatServer.added",
+          "group": "1_key@1"
+        },
+        {
+          "command": "zernel.chat.removeServer",
+          "when": "view == zernel.servers && viewItem == chatServer.added",
+          "group": "9_remove@1"
+        },
+        {
+          "command": "zernel.dataset.open",
+          "when": "view == zernel.datasets && viewItem == dataset",
+          "group": "inline@1"
+        }
+      ],
+      "editor/title/run": [
+        {
+          "command": "zernel.runFile",
+          "when": "resourceLangId == python && isWorkspaceTrusted",
+          "group": "zernel@1"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "zernel.runFile",
+          "when": "resourceExtname == .py && isWorkspaceTrusted",
+          "group": "zernel@1"
+        },
+        {
+          "command": "zernel.dataset.open",
+          "when": "resourceExtname =~ /^\\.(csv|tsv|tab|jsonl|ndjson)$/i",
+          "group": "zernel@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "zernel.showRun",
+          "when": "false"
+        },
+        {
+          "command": "zernel.openLog",
+          "when": "false"
+        },
+        {
+          "command": "zernel.compareRuns",
+          "when": "false"
+        },
+        {
+          "command": "zernel.copyRunId",
+          "when": "false"
+        },
+        {
+          "command": "zernel.deleteRun",
+          "when": "false"
+        },
+        {
+          "command": "zernel.revealModel",
+          "when": "false"
+        },
+        {
+          "command": "zernel.copyModelPath",
+          "when": "false"
+        },
+        {
+          "command": "zernel.chat.removeServer",
+          "when": "false"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "zernel.dataset.open",
+          "when": "resourceExtname =~ /^\\.(csv|tsv|tab|jsonl|ndjson)$/i",
+          "group": "navigation@90"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Zernel ML Studio",
+      "properties": {
+        "zernel.cliPath": {
+          "type": "string",
+          "default": "zernel",
+          "scope": "machine",
+          "markdownDescription": "The `zernel` command ML Studio reads runs and models from. A name is looked up on the path. This is set for the machine and cannot be changed by a folder you open."
+        },
+        "zernel.telemetryPort": {
+          "type": "integer",
+          "default": 9091,
+          "minimum": 1,
+          "maximum": 65535,
+          "scope": "machine",
+          "markdownDescription": "The port of `zerneld` on this machine, which reports GPU memory."
+        },
+        "zernel.runs.openOnStart": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "Open the page of a run beside the editor when Run File as Experiment starts it."
+        },
+        "zernel.runs.limit": {
+          "type": "integer",
+          "default": 50,
+          "minimum": 1,
+          "maximum": 500,
+          "scope": "window",
+          "description": "How many of the most recent runs the Runs list shows."
+        },
+        "zernel.chat.servers": {
+          "type": "array",
+          "default": [],
+          "scope": "machine",
+          "markdownDescription": "Model servers to talk to besides the ones found on this machine. Each has a name and the address its API is under, usually ending in `/v1`. Keys are not kept here: use **Zernel: Set the Key of a Model Server**. This is set for the machine and cannot be changed by a folder you open.",
+          "items": {
+            "type": "object",
+            "required": [
+              "url"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "What to call it in the list."
+              },
+              "url": {
+                "type": "string",
+                "description": "The address its API is under, for example http://192.168.1.20:8000/v1"
+              }
+            }
+          }
+        }
+      }
+    },
+    "taskDefinitions": [
+      {
+        "type": "zernel",
+        "required": [
+          "script"
+        ],
+        "properties": {
+          "script": {
+            "type": "string",
+            "description": "The Python script to run as an experiment."
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Arguments for the script. Named ones are recorded as the settings of the run."
+          }
+        }
+      }
+    ],
+    "walkthroughs": [
+      {
+        "id": "zernel.start",
+        "title": "Get started with Zernel ML Studio",
+        "description": "Track a training run, read its metrics, look at your data, talk to the models you serve and keep an eye on GPU memory, without leaving your code.",
+        "steps": [
+          {
+            "id": "zernel.start.run",
+            "title": "Run a script as an experiment",
+            "description": "Open a Python file and choose Run File as Experiment. The script runs in the terminal as usual. What it prints is kept, and metrics it prints, such as loss: 0.42, are read from it.\n[Run the open file](command:zernel.runFile)",
+            "media": {
+              "markdown": "media/walkthrough/run.md"
+            },
+            "completionEvents": [
+              "onCommand:zernel.runFile"
+            ]
+          },
+          {
+            "id": "zernel.start.read",
+            "title": "Read and compare runs",
+            "description": "Every run is listed under Runs in the Zernel side bar. Open one to see its metrics over time, its settings and its log. Compare two to see what changed.\n[Show the runs](command:zernel.runs.focus)",
+            "media": {
+              "markdown": "media/walkthrough/read.md"
+            },
+            "completionEvents": [
+              "onView:zernel.runs"
+            ]
+          },
+          {
+            "id": "zernel.start.data",
+            "title": "Look at a dataset before training on it",
+            "description": "Datasets lists the data files of the open folder. Open one to see what each column holds, what is missing, which rows are copies and how often each label appears.\n[Summarise a file](command:zernel.dataset.open)",
+            "media": {
+              "markdown": "media/walkthrough/data.md"
+            },
+            "completionEvents": [
+              "onCommand:zernel.dataset.open"
+            ]
+          },
+          {
+            "id": "zernel.start.chat",
+            "title": "Talk to a model you serve",
+            "description": "Model servers lists every server that answers on this machine, with its models. Open a conversation with one to try what you trained, with your own instructions and settings.\n[Talk to a model](command:zernel.chat.open)",
+            "media": {
+              "markdown": "media/walkthrough/chat.md"
+            },
+            "completionEvents": [
+              "onCommand:zernel.chat.open"
+            ]
+          },
+          {
+            "id": "zernel.start.gpu",
+            "title": "Watch GPU memory",
+            "description": "GPU memory comes from zerneld, which reads it from the NVIDIA driver. On a machine without that driver the list says so and shows nothing.\n[Show GPU memory](command:zernel.gpus.focus)",
+            "media": {
+              "markdown": "media/walkthrough/gpu.md"
+            },
+            "completionEvents": [
+              "onView:zernel.gpus"
+            ]
+          },
+          {
+            "id": "zernel.start.python",
+            "title": "Python and notebooks",
+            "description": "Python language support and Jupyter notebooks are separate extensions. The Zernel image comes with them. Anywhere else, this installs them from the extension registry of the editor, which needs a network connection.\n[Check Python and notebook support](command:zernel.setupPython)",
+            "media": {
+              "markdown": "media/walkthrough/python.md"
+            },
+            "completionEvents": [
+              "onCommand:zernel.setupPython"
+            ]
+          },
+          {
+            "id": "zernel.start.assistant",
+            "title": "Add an AI assistant",
+            "description": "An assistant is a separate extension as well. The one offered here can work with models running on this machine, so your code does not have to leave it.\n[Add an AI assistant](command:zernel.setupAssistant)",
+            "media": {
+              "markdown": "media/walkthrough/assistant.md"
+            },
+            "completionEvents": [
+              "onCommand:zernel.setupAssistant"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "scripts": {
+    "check": "tsc -p jsconfig.json",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@types/vscode": "~1.90.0",
+    "typescript": "^5.5.0"
+  }
+}

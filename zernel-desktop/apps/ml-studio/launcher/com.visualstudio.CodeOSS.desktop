@@ -1,0 +1,21 @@
+[Desktop Entry]
+# Zernel ML Studio is the VSCodium editor with the Zernel extensions. This
+# file takes the place of the launcher VSCodium installs, under the same
+# name, so that the desktop still matches the windows of the editor to it.
+Name=Zernel ML Studio
+GenericName=Code Editor for ML Work
+Comment=Write and run training code, read runs and datasets, and talk to the models you serve. Built on VSCodium
+Exec=/usr/share/codium/codium %F
+Icon=zernel-ml-studio
+Type=Application
+StartupNotify=true
+StartupWMClass=VSCodium
+Categories=Development;IDE;TextEditor;Science;
+MimeType=text/plain;inode/directory;application/x-codium-workspace;
+Actions=new-empty-window;
+Keywords=ml;studio;code;editor;ide;python;notebook;jupyter;training;experiment;dataset;model;chat;vscodium;codium;
+
+[Desktop Action new-empty-window]
+Name=New Empty Window
+Exec=/usr/share/codium/codium --new-window %F
+Icon=zernel-ml-studio

@@ -1,0 +1,11 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+# Everything under /usr/share and /etc is data: scripts the editor reads, a
+# launcher, settings. None of it is executable, whatever mode the files had
+# in the source tree. The one program is the font cache helper.
+execute_after_dh_fixperms:
+	find debian/zernel-ml-studio/usr/share debian/zernel-ml-studio/etc -type f -exec chmod 0644 {} +
+	chmod 0755 debian/zernel-ml-studio/usr/lib/zernel-ml-studio/warm-font-cache

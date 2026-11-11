@@ -484,6 +484,11 @@ def build():
     for name, glyph, color, title in APPS:
         write("themes/icons/apps/%s.svg" % name,
               svg(tile_body(glyph("#ffffff", "#ffffff", 0.42), color), tile_defs(color), comment="%s app icon." % title))
+    # ML Studio is an extension of a code editor. The editor draws the icon
+    # of its side bar from the shape alone, in its own colour.
+    write("apps/ml-studio/extension/media/ml-studio.svg",
+          svg(g_mlstudio("currentColor", "currentColor", 0.42),
+              comment="Zernel ML Studio glyph, one colour, for the side bar of the editor."))
     for name, glyph, title in HARDWARE:
         write("themes/icons/devices/%s.svg" % name,
               svg(glyph(INK, PANE), pane_defs(), comment="%s hardware mark, for dark backgrounds." % title))
