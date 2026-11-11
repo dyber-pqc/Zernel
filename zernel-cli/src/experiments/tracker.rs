@@ -90,6 +90,20 @@ pub fn zernel_dir() -> std::path::PathBuf {
         .join(".zernel")
 }
 
+/// The folder that holds the log, the metric history and the liveness marker
+/// of one run.
+pub fn experiment_dir(id: &str) -> std::path::PathBuf {
+    zernel_dir().join("experiments").join(id)
+}
+
+/// True for an id as `generate_experiment_id` makes them. Anything else is
+/// never turned into a path.
+pub fn is_experiment_id(id: &str) -> bool {
+    id.starts_with("exp-")
+        && id.len() <= 64
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
 /// Get the experiments database path.
 pub fn experiments_db_path() -> std::path::PathBuf {
     let dir = zernel_dir().join("experiments");
@@ -139,6 +153,15 @@ mod tests {
         let ext = MetricExtractor::new();
         let m = ext.extract_from_line("Loading dataset from disk...");
         assert!(m.is_empty());
+    }
+
+    #[test]
+    fn only_generated_ids_pass_as_ids() {
+        assert!(is_experiment_id(&generate_experiment_id()));
+        assert!(!is_experiment_id("../../etc"));
+        assert!(!is_experiment_id("exp-../x"));
+        assert!(!is_experiment_id("other-1"));
+        assert!(!is_experiment_id(""));
     }
 
     #[test]

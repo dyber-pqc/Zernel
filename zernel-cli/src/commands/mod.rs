@@ -15,6 +15,7 @@ pub mod fleet;
 pub mod gpu;
 pub mod hub;
 pub mod init;
+pub mod install;
 pub mod job;
 pub mod job_k8s;
 pub mod job_ssh;

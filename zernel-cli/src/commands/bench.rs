@@ -1,259 +1,221 @@
-// Copyright (C) 2026 Dyber, Inc. — Proprietary
+// Copyright (C) 2026 Dyber, Inc. Proprietary.
 
-//! zernel bench — ML benchmark suite
+//! zernel bench: measurements of this machine with PyTorch.
+//!
+//! The measuring is done by `zernel-cli/python/bench.py`, which is part of
+//! the program as it is written there. Every figure it prints is measured
+//! on the device it names; on a machine without an NVIDIA GPU that device
+//! is the processor, and the tests that only make sense on a GPU say so
+//! and fail.
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use clap::Subcommand;
-use std::process::Command;
-use std::time::Instant;
+
+const BENCH_PY: &str = include_str!("../../python/bench.py");
+
+/// What Zernel's PyTorch programs answer when something they need is
+/// missing (see the top of each file in `zernel-cli/python/`).
+const EXIT_NO_TORCH: i32 = 3;
+const EXIT_NO_GPU: i32 = 4;
+const EXIT_NO_TORCHVISION: i32 = 5;
 
 #[derive(Subcommand)]
 pub enum BenchCommands {
-    /// Run full benchmark suite
+    /// The four tests, about five seconds each, on the GPU or the processor
     All,
-    /// Quick 5-minute smoke test
+    /// The four tests, about one second each
     Quick,
-    /// GPU compute throughput
+    /// Matrix multiply at four sizes (needs an NVIDIA GPU)
     Gpu,
-    /// Multi-GPU NCCL communication bandwidth
-    Nccl,
-    /// Dataset loading throughput
+    /// DataLoader throughput by number of workers
     Dataloader {
-        /// Path to dataset directory
-        #[arg(default_value = ".")]
-        path: String,
-        /// Number of DataLoader workers
+        /// A folder whose files are read through the DataLoader. Without
+        /// it, samples held in memory are used
+        path: Option<String>,
+        /// A number of workers to try besides 0, 1, 2 and 4
         #[arg(long, default_value = "4")]
         workers: u32,
     },
-    /// GPU memory allocation benchmark
+    /// Time to get GPU memory from the driver (needs an NVIDIA GPU)
     Memory,
-    /// End-to-end training benchmark
+    /// Training steps of a torchvision model on made-up images
     E2e {
-        /// Model to benchmark
+        /// A model torchvision knows, with untrained weights
         #[arg(long, default_value = "resnet50")]
         model: String,
-        /// Number of iterations
+        /// Number of training steps to time
         #[arg(long, default_value = "100")]
         iterations: u32,
+        /// Images per step
+        #[arg(long, default_value = "32")]
+        batch: u32,
     },
     /// Generate benchmark report
     Report,
 }
 
-fn run_python_bench(name: &str, code: &str) -> Result<(f64, String)> {
-    println!("  Running: {name}...");
-    let start = Instant::now();
-    let output = Command::new("python3")
-        .args(["-c", code])
-        .output()
-        .with_context(|| format!("failed to run benchmark: {name}"))?;
-    let elapsed = start.elapsed().as_secs_f64();
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-
-    if !output.status.success() {
-        println!("    SKIP ({stderr})");
-        return Ok((0.0, "SKIP".into()));
+/// Starts one of Zernel's PyTorch programs, lets its output through, and
+/// turns what it says it lacks into a message. A program that did not do
+/// its work is an error.
+pub(crate) fn run_torch_program(script: &str, args: &[&str]) -> Result<()> {
+    let python = crate::python::display();
+    let status = crate::python::run_script(script, args)
+        .with_context(|| format!("Python could not be started ({python})"))?;
+    match status.code() {
+        Some(0) => Ok(()),
+        Some(EXIT_NO_TORCH) => bail!("{}", missing_message("PyTorch", &python)),
+        Some(EXIT_NO_TORCHVISION) => bail!("{}", missing_message("torchvision", &python)),
+        Some(EXIT_NO_GPU) => bail!(
+            "This needs an NVIDIA GPU that PyTorch can use, and PyTorch finds none on this machine."
+        ),
+        Some(code) => bail!("It ended with an error (exit code {code})."),
+        None => bail!("It was stopped by a signal."),
     }
+}
 
-    Ok((elapsed, stdout.trim().to_string()))
+fn missing_message(what: &str, python: &str) -> String {
+    format!("{what} is not installed for the Python that Zernel starts ({python}). Run: zernel install pytorch")
 }
 
 pub async fn run(cmd: BenchCommands) -> Result<()> {
     match cmd {
-        BenchCommands::All | BenchCommands::Quick => {
-            let quick = matches!(cmd, BenchCommands::Quick);
-            println!(
-                "Zernel ML Benchmark Suite {}",
-                if quick { "(Quick)" } else { "(Full)" }
-            );
+        BenchCommands::All => {
+            println!("Zernel benchmark");
             println!("{}", "=".repeat(60));
-            println!();
+            run_torch_program(BENCH_PY, &["suite"])
+        }
 
-            let mut results = Vec::new();
-
-            // GPU Info
-            if let Ok(output) = Command::new("nvidia-smi")
-                .args([
-                    "--query-gpu=name,memory.total,driver_version",
-                    "--format=csv,noheader",
-                ])
-                .output()
-            {
-                let info = String::from_utf8_lossy(&output.stdout);
-                println!("Hardware: {}", info.trim());
-                println!();
-            }
-
-            // 1. GPU FLOPS
-            println!("[1/5] GPU Compute Throughput");
-            let iters = if quick { 100 } else { 1000 };
-            let (_t, out) = run_python_bench(
-                "matmul",
-                &format!(
-                    "import torch; torch.cuda.synchronize(); import time; \
-                 a=torch.randn(4096,4096,device='cuda'); b=torch.randn(4096,4096,device='cuda'); \
-                 torch.cuda.synchronize(); t0=time.time(); \
-                 [torch.mm(a,b) for _ in range({iters})]; \
-                 torch.cuda.synchronize(); t1=time.time(); \
-                 tflops=2*4096**3*{iters}/((t1-t0)*1e12); \
-                 print(f'{{tflops:.1f}} TFLOPS ({{(t1-t0):.2f}}s for {iters} matmuls)')"
-                ),
-            )?;
-            results.push(("GPU Compute", out.clone()));
-            println!("    {out}");
-            println!();
-
-            // 2. GPU Memory Bandwidth
-            println!("[2/5] GPU Memory Bandwidth");
-            let (_, out) = run_python_bench(
-                "membw",
-                "import torch, time; \
-                 size=1024*1024*256; a=torch.randn(size,device='cuda'); \
-                 torch.cuda.synchronize(); t0=time.time(); \
-                 [a.clone() for _ in range(100)]; \
-                 torch.cuda.synchronize(); t1=time.time(); \
-                 bw=size*4*100/((t1-t0)*1e9); \
-                 print(f'{bw:.0f} GB/s ({(t1-t0):.2f}s)')",
-            )?;
-            results.push(("Memory BW", out.clone()));
-            println!("    {out}");
-            println!();
-
-            // 3. NCCL (multi-GPU only)
-            println!("[3/5] NCCL Multi-GPU Communication");
-            let (_, out) = run_python_bench(
-                "nccl",
-                "import torch, time; \
-                 n=torch.cuda.device_count(); \
-                 if n<2: print(f'SKIP (only {n} GPU)'); exit(); \
-                 import torch.distributed as dist; \
-                 print(f'{n} GPUs detected — NCCL bench requires torchrun')",
-            )?;
-            results.push(("NCCL", out.clone()));
-            println!("    {out}");
-            println!();
-
-            // 4. DataLoader
-            println!("[4/5] DataLoader Throughput");
-            let (_, out) = run_python_bench(
-                "dataloader",
-                "import torch, time; from torch.utils.data import DataLoader, TensorDataset; \
-                 ds=TensorDataset(torch.randn(10000,3,224,224),torch.randint(0,1000,(10000,))); \
-                 dl=DataLoader(ds,batch_size=64,num_workers=4,pin_memory=True); \
-                 t0=time.time(); \
-                 for batch in dl: pass; \
-                 t1=time.time(); \
-                 print(f'{10000/(t1-t0):.0f} samples/s ({(t1-t0):.2f}s for 10K samples)')",
-            )?;
-            results.push(("DataLoader", out.clone()));
-            println!("    {out}");
-            println!();
-
-            // 5. Training step
-            println!("[5/5] Training Step Latency");
-            let (_, out) = run_python_bench(
-                "trainstep",
-                "import torch, torch.nn as nn, time; \
-                 model=nn.Linear(4096,4096).cuda(); opt=torch.optim.Adam(model.parameters()); \
-                 x=torch.randn(256,4096,device='cuda'); \
-                 torch.cuda.synchronize(); t0=time.time(); \
-                 for _ in range(100): \
-                     loss=model(x).sum(); loss.backward(); opt.step(); opt.zero_grad(); \
-                 torch.cuda.synchronize(); t1=time.time(); \
-                 print(f'{(t1-t0)/100*1000:.1f} ms/step ({(t1-t0):.2f}s for 100 steps)')",
-            )?;
-            results.push(("Train Step", out.clone()));
-            println!("    {out}");
-
-            // Summary
-            println!();
+        BenchCommands::Quick => {
+            println!("Zernel benchmark (quick)");
             println!("{}", "=".repeat(60));
-            println!("Summary");
-            println!("{}", "-".repeat(60));
-            for (name, result) in &results {
-                println!("  {:<20} {}", name, result);
-            }
-            println!();
+            run_torch_program(BENCH_PY, &["suite", "--quick"])
         }
 
         BenchCommands::Gpu => {
-            println!("GPU Compute Benchmark");
-            let (_, out) = run_python_bench(
-                "matmul-full",
-                "import torch, time; sizes=[1024,2048,4096,8192]; \
-                 for s in sizes: \
-                     a=torch.randn(s,s,device='cuda'); b=torch.randn(s,s,device='cuda'); \
-                     torch.cuda.synchronize(); t0=time.time(); \
-                     [torch.mm(a,b) for _ in range(100)]; \
-                     torch.cuda.synchronize(); t1=time.time(); \
-                     tflops=2*s**3*100/((t1-t0)*1e12); \
-                     print(f'  {s}x{s}: {tflops:.1f} TFLOPS ({(t1-t0)/100*1000:.1f} ms/op)')",
-            )?;
-            println!("{out}");
-        }
-
-        BenchCommands::Nccl => {
-            println!("NCCL Benchmark — requires multi-GPU + torchrun");
-            println!("Run: torchrun --nproc_per_node=auto -m torch.distributed.run nccl_bench.py");
+            println!("GPU matrix multiply");
+            println!("{}", "=".repeat(60));
+            run_torch_program(BENCH_PY, &["gpu"])
         }
 
         BenchCommands::Dataloader { path, workers } => {
-            println!("DataLoader Benchmark (path: {path}, workers: {workers})");
-            let (_, out) = run_python_bench(
-                "dl-bench",
-                &format!(
-                "import torch, time, os; from torch.utils.data import DataLoader, TensorDataset; \
-                 n=50000; ds=TensorDataset(torch.randn(n,3,224,224),torch.randint(0,1000,(n,))); \
-                 for w in [0,1,2,4,{workers}]: \
-                     dl=DataLoader(ds,batch_size=64,num_workers=w,pin_memory=True); \
-                     t0=time.time(); \
-                     for b in dl: pass; \
-                     t1=time.time(); \
-                     print(f'  workers={{w}}: {{n/(t1-t0):.0f}} samples/s')"
-            ),
-            )?;
-            println!("{out}");
+            println!("DataLoader throughput");
+            println!("{}", "=".repeat(60));
+            let workers = workers.to_string();
+            let mut args = vec!["dataloader", "--workers", &workers];
+            if let Some(path) = &path {
+                args.extend(["--path", path]);
+            }
+            run_torch_program(BENCH_PY, &args)
         }
 
         BenchCommands::Memory => {
-            println!("GPU Memory Allocation Benchmark");
-            let (_, out) = run_python_bench(
-                "mem-bench",
-                "import torch, time; \
-                 sizes=[1,10,100,1000]; \
-                 for mb in sizes: \
-                     n=mb*1024*256; t0=time.time(); \
-                     [torch.empty(n,device='cuda') for _ in range(100)]; \
-                     torch.cuda.synchronize(); t1=time.time(); \
-                     print(f'  {mb}MB alloc: {(t1-t0)/100*1e6:.0f} us/alloc')",
-            )?;
-            println!("{out}");
+            println!("GPU memory allocation");
+            println!("{}", "=".repeat(60));
+            run_torch_program(BENCH_PY, &["memory"])
         }
 
-        BenchCommands::E2e { model, iterations } => {
-            println!("End-to-End Training Benchmark: {model} ({iterations} iterations)");
-            let (_, out) = run_python_bench("e2e", &format!(
-                "import torch, torchvision.models as m, time; \
-                 model=getattr(m,'{model}')().cuda(); \
-                 opt=torch.optim.SGD(model.parameters(),lr=0.01); \
-                 x=torch.randn(32,3,224,224,device='cuda'); t=torch.randint(0,1000,(32,),device='cuda'); \
-                 loss_fn=torch.nn.CrossEntropyLoss(); \
-                 torch.cuda.synchronize(); t0=time.time(); \
-                 for i in range({iterations}): \
-                     out=model(x); loss=loss_fn(out,t); loss.backward(); opt.step(); opt.zero_grad(); \
-                 torch.cuda.synchronize(); t1=time.time(); \
-                 ips=32*{iterations}/(t1-t0); \
-                 print(f'{model}: {{ips:.0f}} images/s ({{(t1-t0)/{iterations}*1000:.1f}} ms/step)')"
-            ))?;
-            println!("{out}");
+        BenchCommands::E2e {
+            model,
+            iterations,
+            batch,
+        } => {
+            println!("Training steps of {model}");
+            println!("{}", "=".repeat(60));
+            let iterations = iterations.to_string();
+            let batch = batch.to_string();
+            run_torch_program(
+                BENCH_PY,
+                &[
+                    "e2e",
+                    "--model",
+                    &model,
+                    "--iterations",
+                    &iterations,
+                    "--batch",
+                    &batch,
+                ],
+            )
         }
 
         BenchCommands::Report => {
             println!("Run: zernel bench all > benchmark-report.txt");
             println!("Full HTML report generation coming in a future release.");
+            Ok(())
         }
     }
-    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn python3() -> Option<&'static str> {
+        ["python3", "python"].into_iter().find(|p| {
+            Command::new(p)
+                .arg("--version")
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+        })
+    }
+
+    /// Every Python program that is part of Zernel compiles. A program
+    /// that does not is refused before its first line, on any machine.
+    #[test]
+    fn every_python_program_compiles() {
+        let Some(python) = python3() else {
+            eprintln!("skipped: no python3 on this machine to compile the programs with");
+            return;
+        };
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("python");
+        let out = tempfile::tempdir().unwrap();
+        let mut checked = 0;
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("py") {
+                continue;
+            }
+            let compiled = out.path().join(format!("{checked}.pyc"));
+            let result = Command::new(python)
+                .args([
+                    "-c",
+                    "import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2], doraise=True)",
+                ])
+                .arg(&path)
+                .arg(&compiled)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{} does not compile:\n{}",
+                path.display(),
+                String::from_utf8_lossy(&result.stderr)
+            );
+            checked += 1;
+        }
+        assert!(checked >= 3, "found only {checked} programs in {folder:?}");
+    }
+
+    /// The programs go to Python whole, as one argument. Nothing is pasted
+    /// into them: no braces left over from a format string.
+    #[test]
+    fn the_programs_take_their_values_as_arguments() {
+        for program in [
+            BENCH_PY,
+            include_str!("../../python/debug.py"),
+            include_str!("../../python/profile_run.py"),
+        ] {
+            assert!(program.contains("sys.argv") || program.contains("argparse"));
+            assert!(!program.contains("{{"), "a format string was left in");
+        }
+    }
+
+    #[test]
+    fn what_is_missing_is_named_with_the_way_to_get_it() {
+        let message = missing_message("PyTorch", "/usr/bin/python3");
+        assert!(message.starts_with("PyTorch is not installed"));
+        assert!(message.contains("/usr/bin/python3"));
+        assert!(message.ends_with("Run: zernel install pytorch"));
+    }
 }

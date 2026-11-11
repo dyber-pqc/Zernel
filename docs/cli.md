@@ -48,11 +48,27 @@ zernel run train.py --epochs 10 --lr 0.001
 What happens:
 1. Creates a new experiment entry in the local SQLite store
 2. Records the git commit hash (if in a git repo)
-3. Launches the script via Python
-4. Captures stdout/stderr in real time
-5. Extracts metrics from output (loss, accuracy, lr, throughput, etc.)
-6. Periodically saves metrics to the experiment store
-7. On completion, records final status and duration
+3. Records the named arguments as the settings of the run: `--epochs 10
+   --lr 0.001 --amp` gives `epochs = 10`, `lr = 0.001` and `amp = true`.
+   The value of an argument whose name suggests a secret (`--api-key`,
+   `--token`, `--password` and the like) is not kept: `(hidden)` is
+   recorded in its place
+4. Launches the script via Python, with its output unbuffered so that
+   metrics arrive as they are printed
+5. Shows what the script prints and keeps its standard output in
+   `output.log`
+6. Extracts metrics from that output (loss, accuracy, lr, throughput, etc.)
+   and appends every reading to `metrics.jsonl`, the history of the run
+7. Brings the latest value of each metric in the store up to date about
+   once a second
+8. On completion, records final status and duration
+
+A run ends as `Done`, `Failed` (the script exited with an error) or
+`Interrupted`. Ctrl+C, a closed terminal and SIGTERM all interrupt: zernel
+waits up to 10 seconds for the script to stop, ends it if it has not,
+finishes the record and exits with code 130. A run whose zernel was killed
+outright, or whose machine lost power, is also reported as `Interrupted`
+and not as running for ever.
 
 **Recognized metric patterns:**
 - `loss: 1.234` or `loss=1.234`
@@ -66,23 +82,29 @@ What happens:
 
 ### `zernel watch`
 
-Full-screen terminal dashboard showing real-time training metrics.
+Full-screen view of what `zerneld` reports about this machine's GPUs.
 
 ```bash
-zernel watch
+zernel watch          # this machine, from zerneld
+zernel watch --demo   # built-in, invented figures, to see the screen
 ```
 
-Dashboard panels:
-- **GPU Utilization**: per-device utilization bars with memory usage
-- **Training Metrics**: loss, step progress, ETA
-- **eBPF Telemetry**: CUDA launch latency, NCCL duration, DataLoader wait, PCIe bandwidth
-- **Scheduler Phase**: current ML workload phase indicator
+The title says where the figures come from, as `zerneld` states it:
+
+| Title | Meaning |
+|---|---|
+| `[LIVE: this machine, from nvidia-smi]` | One bar for each GPU: memory in use |
+| `[NO GPU TELEMETRY]` | `zerneld` found no NVIDIA driver. No figures are shown |
+| `[SIMULATED: invented figures, zerneld --simulate]` | `zerneld` was started with `--simulate` |
+| `[DEMO: invented figures]` | `zernel watch --demo` |
+
+If `zerneld` is not running, `zernel watch` says so and exits. It does not fall back to made-up figures.
+
+Two panels say "not measured" rather than show a zero: training loss and steps (this screen has no feed from a run), and CUDA, NCCL and DataLoader timings (they need the eBPF probes, which are not part of the build). See [ml-audit.md](ml-audit.md).
 
 Keyboard shortcuts:
-- `q` / `Esc` -- quit
-- `r` -- reset demo state
-
-> **Note**: Currently runs in demo mode with simulated data. Connect to a running zerneld instance for live telemetry (coming in Phase 4).
+- `q` / `Esc`: quit
+- `r`: reset
 
 ### `zernel exp list`
 
@@ -101,13 +123,23 @@ exp-20260330-142315-a1b2c3d4 llama3-finetune          Done      1.1870  0.8340 2
 exp-20260330-120100-e5f6g7h8 llama3-baseline          Done      1.2341  0.8210 1h 42m
 ```
 
+`--json` prints the same list for other programs to read. See
+[JSON output](#json-output).
+
 ### `zernel exp show <id>`
 
 Show full details of an experiment.
 
 ```bash
 zernel exp show exp-20260330-142315-a1b2c3d4
+zernel exp show exp-20260330-142315-a1b2c3d4 --json
+zernel exp show exp-20260330-142315-a1b2c3d4 --json --points 500
 ```
+
+With `--json` the answer also holds the metric history of the run. A long
+run has more readings than a chart can use, so the history is thinned to
+at most `--points` readings (2000 unless given), evenly spaced, always
+with the first and the last.
 
 ### `zernel exp compare <a> <b>`
 
@@ -133,10 +165,12 @@ Metrics:
 
 ### `zernel exp delete <id>`
 
-Delete an experiment from the store.
+Delete an experiment: its entry in the store and its folder, which holds
+its log and its metric history. The script and its checkpoints are not
+touched. An id that is not in the store is an error.
 
 ```bash
-zernel exp delete exp-001
+zernel exp delete exp-20260330-142315-a1b2c3d4
 ```
 
 ### `zernel model save <path>`
@@ -155,7 +189,52 @@ List all registered models.
 
 ```bash
 zernel model list
+zernel model list --json
 ```
+
+### JSON output
+
+`zernel exp list --json`, `zernel exp show <id> --json` and
+`zernel model list --json` print one JSON object on one line. Zernel ML
+Studio reads these, and other programs may. `schema` is 1 today. It goes
+up when a field is removed or changes meaning. Fields may be added without
+it changing, so a reader should ignore the ones it does not know.
+
+```json
+{
+  "schema": 1,
+  "runs": [
+    {
+      "id": "exp-20261110-120000-abcd1234",
+      "name": "train",
+      "state": "done",
+      "script": "train.py",
+      "git_commit": "abc1234",
+      "created_at": "2026-11-10T12:00:00Z",
+      "finished_at": "2026-11-10T12:00:12Z",
+      "duration_secs": 12.3,
+      "metrics": { "loss": 0.2, "step": 5.0 },
+      "hyperparams": { "lr": 0.01, "amp": true, "api-key": "(hidden)" }
+    }
+  ]
+}
+```
+
+`state` is `running`, `done`, `failed`, `interrupted` or `queued`.
+`metrics` holds the latest value of each metric. Values that are not
+numbers JSON can hold (NaN, infinity) are left out.
+
+`exp show --json` gives one such run as `run`, and with it:
+
+| Field | Meaning |
+|---|---|
+| `log_path` | The file holding what the script printed, or `null` |
+| `series_total` | The number of readings in the history of the run |
+| `series` | The history, thinned to `--points`: `{"t": 12.4, "values": {"loss": 1.93, "step": 40.0}}`, where `t` is seconds since the run started |
+
+`model list --json` gives `models`, each with `name`, `tag`, `version`,
+`size_bytes`, `saved_at`, `git_commit`, `source_path` and `path` (the
+folder the checkpoint was copied to).
 
 ### `zernel model deploy <name:tag>`
 
@@ -181,7 +260,13 @@ Diagnose the Zernel environment.
 zernel doctor
 ```
 
-Checks: OS, Python, NVIDIA driver, CUDA, PyTorch, PyTorch CUDA, Git, zerneld status, experiment DB.
+Checks: the operating system, which Python Zernel starts and where it
+comes from (see [ML tools](#ml-tools-zernel-install)), the NVIDIA driver,
+the CUDA toolkit, PyTorch and whether it can use a GPU, whether an Ollama
+answers on this machine, Git, `zerneld`, and the experiment database.
+
+A machine without an NVIDIA GPU is not a fault: the GPU checks are then
+skipped, and PyTorch on the processor passes.
 
 ### `zernel query "<ZQL>"`
 
@@ -229,10 +314,17 @@ All data is stored locally in `~/.zernel/`:
 ~/.zernel/
   experiments/
     experiments.db          # SQLite database
+    <experiment-id>/
+      output.log            # What the script printed
+      metrics.jsonl         # Every metric reading, one per line
+      run.json              # Only while the run is going: its process
   models/
     registry.json           # Model registry index
     <model-name>/
       <tag>/                # Checkpoint files
+  ml-env/                   # The Zernel ML environment (zernel install)
+  tools/
+    ollama/                 # The Ollama that zernel install fetched
 ```
 
 ## Environment Variables
@@ -240,6 +332,9 @@ All data is stored locally in `~/.zernel/`:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `ZERNEL_LOG` | `zernel=warn` | Log level filter |
+| `ZERNEL_PYTHON` | not set | The Python interpreter every command starts, in place of the Zernel ML environment |
+| `ZERNEL_ML_ENV` | `~/.zernel/ml-env` | Where the Zernel ML environment is kept |
+| `ZERNEL_TOOLS_DIR` | `~/.zernel/tools` | Where tools that are not Python are kept |
 
 ## Configuration
 
@@ -278,38 +373,175 @@ zernel gpu health              # ECC errors, throttling, PCIe check
 ## ML Benchmarks (`zernel bench`)
 
 ```bash
-zernel bench all               # Full 5-test benchmark suite
-zernel bench quick             # 5-minute smoke test
-zernel bench gpu               # GPU compute TFLOPS at multiple matrix sizes
-zernel bench nccl              # Multi-GPU NCCL bandwidth
-zernel bench dataloader --workers 8     # DataLoader throughput
-zernel bench memory            # GPU memory allocation latency
-zernel bench e2e --model resnet50 --iterations 100   # Training throughput
-zernel bench report            # Generate report
+zernel bench all               # Four tests, about five seconds each
+zernel bench quick             # The same four, about one second each
+zernel bench gpu               # Matrix multiply at four sizes (needs an NVIDIA GPU)
+zernel bench dataloader --workers 8          # DataLoader throughput, samples held in memory
+zernel bench dataloader ./data --workers 8   # The files of a folder read through a DataLoader
+zernel bench memory            # Time to get GPU memory from the driver (needs an NVIDIA GPU)
+zernel bench e2e --model resnet50 --iterations 100 --batch 32   # Training steps of a torchvision model
+zernel bench report            # Not built: says how to save the output of bench all
 ```
+
+The tests need PyTorch (`zernel install pytorch`). They run on the GPU
+when PyTorch finds one and on the processor otherwise, and the first line
+of the output names the device. Every figure is measured there and then.
+Nothing is compared with another machine, and no gain is stated.
+
+`bench all` and `bench quick` multiply two matrices (4096 x 4096 on a GPU,
+1024 x 1024 on a processor), copy a 256 MB tensor, pass 4,096 samples held
+in memory through a DataLoader with 0 and with 4 workers, and time
+training steps of one layer of 4096 x 4096.
+
+`bench dataloader` times one pass for 0, 1, 2 and 4 workers and for the
+number given with `--workers`. With a folder it reads every file under it
+whole, without decoding, and reports files and megabytes per second.
+
+`bench e2e` times training steps of a model torchvision knows, with
+untrained weights and made-up images.
+
+`bench gpu` and `bench memory` say that they need an NVIDIA GPU, and fail,
+on a machine without one. Neither they nor the GPU side of the other tests
+has been run on a GPU yet.
 
 ## ML Debugger (`zernel debug`)
 
 ```bash
 zernel debug why-slow          # 4-step diagnosis: GPU util, CPU, memory, recommendations
-zernel debug oom               # GPU OOM analysis with 6 fix suggestions
-zernel debug nan train.py      # Run with torch anomaly detection (traces NaN source)
+zernel debug oom               # Free and used memory of every GPU (needs an NVIDIA GPU)
+zernel debug nan train.py --lr 0.1   # Run with PyTorch's anomaly detection, which names the operation behind a NaN
 zernel debug hang              # NCCL deadlock diagnosis (env var configuration)
-zernel debug checkpoint ./ckpt # Verify structure, shapes, dtypes, size
+zernel debug checkpoint ./ckpt.pt    # What a checkpoint holds: entries, shapes, kinds, size, NaN values
 zernel debug trace train.py    # Run with CUDA_LAUNCH_BLOCKING=1 + stack traces
 ```
+
+`debug oom`, `debug nan` and `debug checkpoint` need PyTorch
+(`zernel install pytorch`).
+
+`debug checkpoint` reads tensors and plain values only (PyTorch's
+`weights_only`). A file that holds anything else is refused: loading it in
+full would run code from the file.
+
+`debug oom` reports memory as the driver sees it, for all programs
+together. It has not been run on a GPU yet.
+
+## Training Profiler (`zernel profile`)
+
+```bash
+zernel profile run train.py --epochs 1   # The whole script under PyTorch's profiler
+zernel profile run train.py --trace ./train.trace.json   # Choose where the trace goes
+zernel profile timeline --duration 30    # GPU use once a second, from nvidia-smi
+zernel profile cuda train.py             # Hand the script to NVIDIA Nsight Systems (nsys)
+```
+
+`profile run` runs the script from start to end with `torch.profiler`,
+with the arguments that follow its name, so give it a short run. It prints
+the 20 operations that took the most time, by time on the GPU when PyTorch
+finds one and on the processor otherwise, and saves a trace under
+`~/.zernel/profiles` that https://ui.perfetto.dev opens. A script that
+ends with an error still gets the profile of the part that ran, and the
+command fails.
+
+`profile cuda` only starts `nsys`, and says so when it is not installed.
 
 ## Dataset Management (`zernel data`)
 
 ```bash
-zernel data profile ./dataset.parquet  # Stats: rows, columns, schema, size
+zernel data profile ./reviews.csv      # Columns, kinds, missing values, copies of rows
+zernel data profile ./reviews.csv --json   # The same for other programs
 zernel data profile ./images/          # Dir: file count, extensions, total size
-zernel data split ./data --train 0.8 --val 0.1 --seed 42   # Reproducible split
-zernel data shard ./data --shards 64   # Shard for distributed training
+zernel data split ./reviews.csv --train 0.8 --val 0.1 --seed 42   # New train, val and test files
+zernel data shard ./reviews.csv --shards 8   # New files of equal size
 zernel data cache ./data --to /nvme/cache   # rsync to fast storage
-zernel data benchmark --workers 8      # DataLoader throughput by worker count
+zernel data benchmark ./data --threads 4    # How fast the files under a path can be read
 zernel data serve ./data --port 8888   # HTTP file server for multi-node
 ```
+
+### `zernel data split <file>` and `zernel data shard <file>`
+
+Both work on one `.csv`, `.tsv`, `.jsonl` or `.ndjson` file and write new
+files. The file itself is only read: it is not changed, moved or renamed.
+A folder is refused.
+
+```
+$ zernel data split reviews.csv
+Split reviews.csv: 1,000 rows, seed 42
+  train  800 rows  reviews.train.csv
+  val    100 rows  reviews.val.csv
+  test   100 rows  reviews.test.csv
+reviews.csv itself was not changed.
+```
+
+| | |
+|---|---|
+| Parts of a split | `--train` and `--val` are shares of the rows. What is left is the test part. With nothing left, there is no test file |
+| Which row goes where | Decided by `--seed` and the number of rows. The same seed on the same file gives the same split |
+| Shards | `--shards N`, at most 512, equal in size give or take one row. Rows are dealt out in turn, or with `--seed` in an order that depends on the seed |
+| Names | `reviews.train.csv`, `reviews.val.csv`, `reviews.test.csv`, `reviews.shard-0000.csv`, beside the file or in the folder given with `--out` |
+| Existing files | Not replaced. The command stops before it writes anything, unless `--force` is given |
+| Header | The first line of a CSV or TSV file is repeated at the top of every part, unless `--no-header` |
+| Rows | Copied byte for byte, in the order they have in the file. A quoted field with a line break in it stays whole |
+
+Rows are not grouped by label first: a split is not stratified.
+
+### `zernel data benchmark <path>`
+
+Reads every file under the path once, from start to end, with `--threads`
+readers at a time, and reports megabytes and files per second. Nothing is
+decoded: this is the speed of the storage. A file read a moment ago comes
+from memory, so the first run after the machine starts is the one that
+shows the disk.
+
+### `zernel data profile <file>`
+
+Reads a `.csv`, `.tsv`, `.jsonl` or `.ndjson` file from start to end, one
+row at a time, and summarises it. The file is not loaded into memory and
+is not changed. Parquet files are not read yet.
+
+```
+Dataset: data/reviews.csv
+  CSV, 120,294 bytes, 2,400 rows, 7 columns
+
+  Column           Kind       Missing  Distinct  Values
+  id               integer          0     2,300  1 to 2300, mean 1152.7325
+  text             text           152     1,516  ...
+  stars            integer          0         4  1 to 5, mean 4.1092
+  age              mixed            0        54  18 to 70, mean 43.8663
+  language         text             0         1  en (2,400)
+  label            text             0         3  positive (2,085), negative (277), spam (38)
+
+  Labels appear to be in "label".
+
+  Worth a look:
+    100 rows are an exact copy of an earlier row (4.2%).
+    Column "text" has no value in 152 of 2,400 rows (6.3%).
+    Column "age" holds values of more than one kind, such as numbers and text.
+    Column "language" has the same value in every row that has one.
+    The classes in "label" are far from balanced: "positive" has 2,085 rows and "spam" has 38 rows.
+```
+
+What it works out, and how:
+
+| | |
+|---|---|
+| Separator | The tab for `.tsv`. Otherwise whichever of `,` `;` tab `\|` appears most in the first line, outside quotes |
+| Header | The first line, unless `--no-header`. An empty name becomes `column 3`, a repeated one `name (2)` |
+| Missing | An empty value, and `NA`, `N/A`, `NaN`, `null`, `None` in any case. In JSON Lines also a key the row does not have |
+| Kind | `integer`, `number`, `boolean`, `text`, `nested` (lists and objects in JSON Lines), `mixed` or `empty` |
+| Different values | Counted exactly up to 10,000 per column. Past that the count is "10,000 or more" and no most frequent values are given |
+| Copies of rows | Rows identical to an earlier one, up to 5,000,000 rows. Past that they are not counted, and the summary says so |
+| Labels | A column named `label`, `labels`, `target`, `class`, `category`, `y`, `sentiment` or `intent` with 2 to 100 different values |
+| Rows shown | The first 50, or `--rows N` |
+
+The columns of a JSON Lines file are listed by name, not in the order the
+file has them.
+
+`--json` prints one JSON object with `schema` 1: `path`, `format`,
+`size_bytes`, `rows`, `duplicate_rows` (`null` when not counted),
+`label_column`, `columns` (each with `name`, `kind`, `missing`, `distinct`,
+`distinct_capped`, `min`, `max`, `mean`, `std_dev`, `min_length`,
+`max_length` and `top`, the most frequent values with their counts),
+`findings` (each with `kind`, `column` and `message`) and `preview.rows`.
 
 ## Inference Server (`zernel serve`)
 
@@ -319,8 +551,20 @@ zernel serve start ./model --engine vllm --replicas 4   # Tensor-parallel
 zernel serve start ./model --quantize int8              # Quantized inference
 zernel serve list                      # Show running inference servers
 zernel serve stop my-model             # Stop server
-zernel serve benchmark http://localhost:8080 --qps 100  # Load test
+zernel serve benchmark http://localhost:8080 --requests 50 --concurrency 4   # Time chat requests
 ```
+
+`serve benchmark` sends chat requests (`POST /v1/chat/completions`) to a
+server that speaks the OpenAI API, such as Ollama, vLLM or llama.cpp. It
+asks the model named with `--model`, or the first one the server lists,
+the question given with `--prompt`, `--requests` times, `--concurrency` at
+a time, and reports how many succeeded, the median and the 95th percentile
+of the time to a whole reply, and requests per second. Tokens per second
+are given only when every reply says how many tokens it holds. A server
+that does not answer is an error, and so is a run in which no request
+succeeded. A key, where the server wants one, is read from
+`ZERNEL_SERVE_API_KEY`. It has been run against a test server, not against
+a model.
 
 ## Model Hub (`zernel hub`)
 
@@ -372,18 +616,140 @@ zernel notebook list                   # List running servers
 zernel notebook stop                   # Stop all servers
 ```
 
-## Package Manager (`zernel install`)
+## ML tools (`zernel install`)
+
+No ML tools come with the image. `zernel install` adds them for the user
+who runs it. It needs no administrator rights and does not change the
+Python of the system.
 
 ```bash
-zernel install pytorch         # Install PyTorch + CUDA
-zernel install ollama          # Install Ollama local LLM
-zernel install jupyter         # Install Jupyter Lab
-zernel install vllm            # Install vLLM inference
-zernel install deepspeed       # Install DeepSpeed
-zernel install langchain       # Install LangChain
-zernel install all             # Install everything
-zernel install --list          # Show all 25+ available tools
+zernel install --list              # the tools, and which are installed
+zernel install pytorch             # one tool
+zernel install transformers jax    # several
+zernel install pip einops          # any other Python package
+zernel install ollama              # a model server on this machine
+zernel install --remove ollama     # take a tool out again
 ```
+
+| Tool | What is installed |
+|---|---|
+| `pytorch` | PyTorch with torchvision and torchaudio |
+| `jax` | JAX |
+| `tensorflow` | TensorFlow |
+| `transformers` | Hugging Face Transformers, Datasets and Accelerate |
+| `peft` | PEFT and TRL |
+| `sklearn` | scikit-learn |
+| `pandas` | pandas, Polars and PyArrow |
+| `matplotlib` | Matplotlib, seaborn and Plotly |
+| `jupyter` | JupyterLab and its widgets |
+| `tensorboard`, `mlflow`, `wandb`, `gradio`, `chromadb` | The package of that name |
+| `langchain` | LangChain with its community integrations |
+| `faiss` | FAISS |
+| `llamacpp` | llama.cpp for Python, with its model server. It is compiled on the machine, which takes a few minutes |
+| `vllm` | vLLM. Only of use with an NVIDIA GPU |
+| `ollama` | The Ollama model server, see below |
+
+### The Zernel ML environment
+
+Python tools go into one Python environment of the user,
+`~/.zernel/ml-env`, which the first install creates. The environment sees
+the Python packages of the system (NumPy, Matplotlib, the notebook
+kernel), so those are not fetched a second time.
+
+Every `zernel` command that starts Python starts it from that
+environment, with the environment's programs first on the path:
+`zernel run train.py` finds the PyTorch that `zernel install pytorch`
+installed, and `zernel notebook` finds the JupyterLab of
+`zernel install jupyter`. Zernel ML Studio runs Python files and
+notebooks with it too. In a terminal, activate it with
+`source ~/.zernel/ml-env/bin/activate`.
+
+Which Python is used, in this order:
+
+1. The one named in `ZERNEL_PYTHON`.
+2. An environment you activated yourself (`VIRTUAL_ENV` or
+   `CONDA_PREFIX` is set). `zernel install` then installs into it.
+3. The Zernel ML environment, once it exists.
+4. The Python of the system.
+
+`zernel doctor` says which one it is.
+
+### Builds for the processor and for NVIDIA GPUs
+
+PyTorch, JAX, TensorFlow and FAISS each come in a build that runs on the
+processor and a much larger one that uses an NVIDIA GPU through CUDA.
+`zernel install` takes the GPU build when the NVIDIA driver reports a GPU
+(`nvidia-smi` lists one) and the processor build otherwise, and says
+which it took and why. `--build cpu` and `--build cuda` decide it by
+hand. A machine that has an NVIDIA GPU but no driver gets the processor
+build and is told how to change that later.
+
+Tools that build on PyTorch (`transformers`, `peft`, `vllm`) install
+PyTorch first, in the same build, so that pip does not fetch a different
+one as a dependency. `vllm` is refused on a machine without an NVIDIA GPU
+unless `--build cuda` is given.
+
+After an install the tool is imported once. One that was installed but
+does not import is reported as a failure.
+
+### Ollama
+
+`zernel install ollama` fetches release 0.40.16 from the Ollama project
+(about 1.5 GB to download) and checks it against the SHA-256 named in
+`zernel-cli/src/commands/install.rs`. A download that does not match is
+thrown away. The archive is unpacked as it arrives and is not kept. On a
+machine without an NVIDIA GPU the CUDA libraries, most of the archive,
+are left out, and the result is a little over 100 MB.
+
+| What | Where |
+|---|---|
+| The program | `~/.zernel/tools/ollama`, linked as `~/.local/bin/ollama` |
+| The service | `zernel-ollama.service` of the user (`systemctl --user`). It starts at sign-in and listens on 127.0.0.1:11434 only |
+| The models | `~/.ollama`, fetched with `ollama pull <model>`. None comes with it |
+
+`zernel install --remove ollama` stops and removes the service and the
+program, and leaves the models. An Ollama that was installed some other
+way is left alone, by the install and by the removal.
+
+### `zernel install --list --json`
+
+One JSON object on one line, for programs:
+
+```json
+{
+  "schema": 1,
+  "environment": {
+    "path": "/home/ada/.zernel/ml-env",
+    "exists": true,
+    "python": "/home/ada/.zernel/ml-env/bin/python",
+    "python_version": "3.13.5",
+    "source": "zernel"
+  },
+  "nvidia_gpu": "none",
+  "tools": [
+    { "name": "pytorch", "summary": "PyTorch with torchvision and torchaudio", "kind": "python", "installed": true, "version": "2.15.0+cpu", "needs_nvidia_gpu": false },
+    { "name": "ollama", "summary": "Ollama model server, run for this user", "kind": "server", "installed": true, "version": "0.40.16", "running": true, "needs_nvidia_gpu": false }
+  ]
+}
+```
+
+`source` is `named`, `activated`, `zernel` or `system`, as in the order
+above. `nvidia_gpu` is `working`, `no_driver` or `none`. `running` is
+there for servers only.
+
+### What was tried
+
+On the desktop image, in a virtual machine and in a copy of its file
+system, without a GPU: every tool of the table except `vllm` was
+installed into one environment and imported, PyTorch, JAX and TensorFlow
+each ran a small computation, and `zernel run` and a notebook used the
+environment. `zernel install ollama` was run in the live session, a small
+model was fetched and answered, in a terminal and in Zernel ML Studio,
+and the removal was run.
+
+Not tried: anything on a machine with an NVIDIA GPU. The GPU builds were
+installed and imported on a machine without one, which shows that they
+install on this Python and nothing more.
 
 ## Post-Quantum Signatures and Encryption (`zernel pqc`)
 
@@ -490,7 +856,7 @@ zernel power status            # Show GPU power state (clocks, draw, limit, effi
 zernel power enable            # Enable phase-aware power management
 zernel power disable           # Reset GPUs to default power state
 zernel power energy            # Show energy consumption for training
-zernel power carbon            # Carbon footprint estimate (kWh → CO2)
+zernel power carbon            # Carbon footprint estimate (kWh to CO2)
 zernel power carbon --intensity 0.25   # Custom grid intensity (kg CO2/kWh)
 zernel power profile train.py  # Profile GPU power during a script
 ```

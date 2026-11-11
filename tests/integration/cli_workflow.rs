@@ -251,3 +251,422 @@ fn zernel_model_save_and_list() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("testmodel"));
 }
+
+// --- The record of a run, as other programs read it ------------------------
+
+/// Runs zernel with a home folder of its own, in that folder.
+fn zernel_at(home: &std::path::Path, args: &[&str]) -> std::process::Output {
+    Command::new(zernel_bin())
+        .args(args)
+        .current_dir(home)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("ZERNEL_LOG", "zernel=error")
+        .output()
+        .expect("failed to execute zernel")
+}
+
+fn python_is_here() -> bool {
+    Command::new("python3").arg("--version").output().is_ok()
+}
+
+fn json_of(output: &std::process::Output) -> serde_json::Value {
+    let text = String::from_utf8_lossy(&output.stdout);
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("not JSON ({e}): {text}"))
+}
+
+#[test]
+fn exp_list_json_is_an_empty_list_before_any_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let output = zernel_at(tmp.path(), &["exp", "list", "--json"]);
+    assert!(output.status.success());
+    let json = json_of(&output);
+    assert_eq!(json["schema"], 1);
+    assert_eq!(json["runs"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn model_list_json_is_an_empty_list_before_any_save() {
+    let tmp = tempfile::tempdir().unwrap();
+    let output = zernel_at(tmp.path(), &["model", "list", "--json"]);
+    assert!(output.status.success());
+    let json = json_of(&output);
+    assert_eq!(json["schema"], 1);
+    assert_eq!(json["models"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn a_run_leaves_a_record_with_settings_history_and_log() {
+    if !python_is_here() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        tmp.path().join("train.py"),
+        "for i in range(1, 6):\n    print(f\"step: {i} loss: {1.0 / i:.4f}\")\n",
+    )
+    .unwrap();
+
+    let run = zernel_at(
+        tmp.path(),
+        &[
+            "run",
+            "train.py",
+            "--lr",
+            "0.01",
+            "--epochs=5",
+            "--amp",
+            "--api-key",
+            "sk-test-123",
+        ],
+    );
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+
+    let list = json_of(&zernel_at(tmp.path(), &["exp", "list", "--json"]));
+    let runs = list["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 1);
+    let run = &runs[0];
+    assert_eq!(run["state"], "done");
+    assert_eq!(run["name"], "train");
+    assert_eq!(run["script"], "train.py");
+    assert_eq!(run["metrics"]["loss"], 0.2);
+    assert_eq!(run["hyperparams"]["lr"], 0.01);
+    assert_eq!(run["hyperparams"]["epochs"], 5);
+    assert_eq!(run["hyperparams"]["amp"], true);
+    assert_eq!(run["hyperparams"]["api-key"], "(hidden)");
+    assert!(!list.to_string().contains("sk-test-123"));
+
+    let id = run["id"].as_str().unwrap();
+    let show = json_of(&zernel_at(tmp.path(), &["exp", "show", id, "--json"]));
+    assert_eq!(show["run"]["id"], id);
+    assert_eq!(show["series_total"], 5);
+    let series = show["series"].as_array().unwrap();
+    assert_eq!(series.len(), 5);
+    assert_eq!(series[0]["values"]["loss"], 1.0);
+    assert_eq!(series[4]["values"]["step"], 5.0);
+    let log = show["log_path"].as_str().unwrap();
+    assert!(std::fs::read_to_string(log).unwrap().contains("step: 5"));
+
+    let thinned = json_of(&zernel_at(
+        tmp.path(),
+        &["exp", "show", id, "--json", "--points", "2"],
+    ));
+    assert_eq!(thinned["series"].as_array().unwrap().len(), 2);
+    assert_eq!(thinned["series_total"], 5);
+
+    // Deleting takes the folder of the run with it.
+    let folder = std::path::Path::new(log).parent().unwrap().to_path_buf();
+    assert!(folder.is_dir());
+    assert!(zernel_at(tmp.path(), &["exp", "delete", id])
+        .status
+        .success());
+    assert!(!folder.exists());
+    assert!(!zernel_at(tmp.path(), &["exp", "delete", id])
+        .status
+        .success());
+}
+
+#[test]
+fn a_script_that_fails_is_recorded_as_failed() {
+    if !python_is_here() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        tmp.path().join("bad.py"),
+        "print(\"loss: 0.9\")\nraise SystemExit(3)\n",
+    )
+    .unwrap();
+
+    let run = zernel_at(tmp.path(), &["run", "bad.py"]);
+    assert_eq!(run.status.code(), Some(3));
+
+    let list = json_of(&zernel_at(tmp.path(), &["exp", "list", "--json"]));
+    assert_eq!(list["runs"][0]["state"], "failed");
+    assert_eq!(list["runs"][0]["metrics"]["loss"], 0.9);
+}
+
+#[test]
+fn a_script_that_cannot_start_is_not_left_running() {
+    let tmp = tempfile::tempdir().unwrap();
+    // No python on the path at all.
+    let output = Command::new(zernel_bin())
+        .args(["run", "train.py"])
+        .current_dir(tmp.path())
+        .env("HOME", tmp.path())
+        .env("USERPROFILE", tmp.path())
+        .env("PATH", tmp.path())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+
+    let list = json_of(&zernel_at(tmp.path(), &["exp", "list", "--json"]));
+    assert_eq!(list["runs"][0]["state"], "failed");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_run_stopped_with_ctrl_c_is_recorded_as_interrupted() {
+    if !python_is_here() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        tmp.path().join("long.py"),
+        "import time\nfor i in range(1, 600):\n    print(f\"step: {i} loss: {1.0 / i:.4f}\")\n    time.sleep(0.1)\n",
+    )
+    .unwrap();
+
+    // A terminal sends Ctrl+C to every process in its foreground group:
+    // zernel and the script both get it. A group of their own stands in
+    // for that here.
+    use std::os::unix::process::CommandExt;
+    let mut child = Command::new(zernel_bin())
+        .args(["run", "long.py"])
+        .current_dir(tmp.path())
+        .env("HOME", tmp.path())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+
+    // While it runs, the record says so and the history is already there.
+    let mut running = serde_json::Value::Null;
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let list = json_of(&zernel_at(tmp.path(), &["exp", "list", "--json"]));
+        if list["runs"][0]["metrics"]["loss"].is_number() {
+            running = list["runs"][0].clone();
+            break;
+        }
+    }
+    assert_eq!(running["state"], "running", "{running}");
+    let id = running["id"].as_str().unwrap().to_string();
+    let show = json_of(&zernel_at(tmp.path(), &["exp", "show", &id, "--json"]));
+    assert!(show["series_total"].as_u64().unwrap() >= 1);
+
+    let started = std::time::Instant::now();
+    let status = Command::new("kill")
+        .args(["-INT", "--", &format!("-{}", child.id())])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let exit = child.wait().unwrap();
+    assert_eq!(exit.code(), Some(130));
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+
+    let list = json_of(&zernel_at(tmp.path(), &["exp", "list", "--json"]));
+    assert_eq!(list["runs"][0]["state"], "interrupted");
+    assert!(list["runs"][0]["duration_secs"].is_number());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stop_signal_to_zernel_alone_still_ends_the_script() {
+    if !python_is_here() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    // The script ignores nothing, but it is never told to stop: zernel has
+    // to end it after waiting for it.
+    std::fs::write(
+        tmp.path().join("lonely.py"),
+        "import time
+print(\"loss: 0.4\")
+time.sleep(120)
+",
+    )
+    .unwrap();
+
+    let mut child = Command::new(zernel_bin())
+        .args(["run", "lonely.py"])
+        .current_dir(tmp.path())
+        .env("HOME", tmp.path())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let list = json_of(&zernel_at(tmp.path(), &["exp", "list", "--json"]));
+        if list["runs"][0]["metrics"]["loss"].is_number() {
+            break;
+        }
+    }
+
+    let status = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let exit = child.wait().unwrap();
+    assert_eq!(exit.code(), Some(130));
+
+    let list = json_of(&zernel_at(tmp.path(), &["exp", "list", "--json"]));
+    assert_eq!(list["runs"][0]["state"], "interrupted");
+    let left = Command::new("pgrep")
+        .args(["-f", "lonely.py"])
+        .output()
+        .unwrap();
+    assert!(left.stdout.is_empty(), "the script is still running");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_run_that_is_killed_outright_reads_as_interrupted() {
+    if !python_is_here() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        tmp.path().join("sleeper.py"),
+        "import time\nprint(\"loss: 0.7\")\ntime.sleep(60)\n",
+    )
+    .unwrap();
+
+    let mut child = Command::new(zernel_bin())
+        .args(["run", "sleeper.py"])
+        .current_dir(tmp.path())
+        .env("HOME", tmp.path())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let list = json_of(&zernel_at(tmp.path(), &["exp", "list", "--json"]));
+        if list["runs"][0]["state"] == "running" {
+            break;
+        }
+    }
+
+    // SIGKILL gives zernel no chance to finish the record.
+    child.kill().unwrap();
+    child.wait().unwrap();
+    // The script was told nothing: end it too, so the test leaves nothing
+    // behind.
+    let _ = Command::new("pkill").args(["-f", "sleeper.py"]).status();
+
+    let list = json_of(&zernel_at(tmp.path(), &["exp", "list", "--json"]));
+    assert_eq!(list["runs"][0]["state"], "interrupted");
+}
+
+// --- Error output and dataset summaries -----------------------------------
+
+#[test]
+fn what_a_failing_script_says_is_kept_and_reported() {
+    if !python_is_here() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        tmp.path().join("crash.py"),
+        "print(\"loss: 0.9\")\nraise ValueError(\"the learning rate must be positive\")\n",
+    )
+    .unwrap();
+
+    let run = zernel_at(tmp.path(), &["run", "crash.py"]);
+    assert!(!run.status.success());
+
+    let list = json_of(&zernel_at(tmp.path(), &["exp", "list", "--json"]));
+    let id = list["runs"][0]["id"].as_str().unwrap();
+    let show = json_of(&zernel_at(tmp.path(), &["exp", "show", id, "--json"]));
+    assert_eq!(show["run"]["state"], "failed");
+    let tail: Vec<&str> = show["log_tail"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line.as_str().unwrap())
+        .collect();
+    assert!(tail.contains(&"loss: 0.9"), "{tail:?}");
+    assert!(
+        tail.iter()
+            .any(|line| line.contains("ValueError: the learning rate must be positive")),
+        "{tail:?}"
+    );
+}
+
+#[test]
+fn a_dataset_is_summarised_as_json() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        tmp.path().join("reviews.csv"),
+        "text,label\n\"good, really\",pos\nbad,neg\nbad,neg\n,pos\n",
+    )
+    .unwrap();
+
+    let output = zernel_at(tmp.path(), &["data", "profile", "reviews.csv", "--json"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json = json_of(&output);
+    assert_eq!(json["schema"], 1);
+    assert_eq!(json["format"], "csv");
+    assert_eq!(json["rows"], 4);
+    assert_eq!(json["duplicate_rows"], 1);
+    assert_eq!(json["label_column"], "label");
+    assert_eq!(json["columns"][0]["name"], "text");
+    assert_eq!(json["columns"][0]["missing"], 1);
+    assert_eq!(json["preview"]["rows"][0][0], "good, really");
+
+    let text = zernel_at(tmp.path(), &["data", "profile", "reviews.csv"]);
+    let text = String::from_utf8_lossy(&text.stdout);
+    assert!(text.contains("4 rows, 2 columns"), "{text}");
+    assert!(text.contains("exact copy"), "{text}");
+}
+
+#[test]
+fn a_dataset_this_cannot_read_is_refused_not_guessed_at() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("data.parquet"), b"PAR1").unwrap();
+
+    let json = zernel_at(tmp.path(), &["data", "profile", "data.parquet", "--json"]);
+    assert!(!json.status.success());
+    assert!(String::from_utf8_lossy(&json.stderr).contains(".csv, .tsv, .jsonl"));
+
+    let text = zernel_at(tmp.path(), &["data", "profile", "data.parquet"]);
+    assert!(text.status.success());
+    assert!(String::from_utf8_lossy(&text.stdout).contains("Parquet files are not read yet."));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reader_that_stops_reading_ends_zernel_without_a_panic() {
+    use std::io::Read;
+    let tmp = tempfile::tempdir().unwrap();
+    // Enough output to outgrow the pipe: the reader takes one byte and goes.
+    std::fs::write(
+        tmp.path().join("big.csv"),
+        format!(
+            "a,b\n{}",
+            "1,some text that makes the rows long enough to matter\n".repeat(4000)
+        ),
+    )
+    .unwrap();
+
+    let mut child = Command::new(zernel_bin())
+        .args(["data", "profile", "big.csv", "--json", "--rows", "4000"])
+        .current_dir(tmp.path())
+        .env("HOME", tmp.path())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let mut one = [0u8; 1];
+    stdout.read_exact(&mut one).unwrap();
+    drop(stdout);
+
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert!(!stderr.contains("Broken pipe"), "{stderr}");
+}

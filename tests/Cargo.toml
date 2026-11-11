@@ -12,5 +12,12 @@ path = "integration/cli_workflow.rs"
 name = "security"
 path = "integration/security.rs"
 
+[[test]]
+name = "commands_python"
+path = "integration/commands_python.rs"
+
 [dependencies]
 tempfile = "3"
+
+[dev-dependencies]
+serde_json = "1"

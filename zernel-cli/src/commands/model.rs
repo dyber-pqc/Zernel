@@ -21,7 +21,11 @@ pub enum ModelCommands {
         tag: Option<String>,
     },
     /// List models in the registry
-    List,
+    List {
+        /// Print JSON for other programs to read
+        #[arg(long)]
+        json: bool,
+    },
     /// Deploy a model for inference
     Deploy {
         /// Model name:tag
@@ -194,8 +198,12 @@ pub async fn run(cmd: ModelCommands) -> Result<()> {
             println!("  Size:    {}", format_size(size));
             println!("  Path:    {}", dest.display());
         }
-        ModelCommands::List => {
+        ModelCommands::List { json } => {
             let registry = load_registry();
+            if json {
+                println!("{}", list_json(&registry, &registry_dir())?);
+                return Ok(());
+            }
             if registry.is_empty() {
                 println!("No models saved. Use `zernel model save <path>` to register one.");
                 return Ok(());
@@ -464,4 +472,64 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// What `zernel model list --json` prints. Other programs read it, so the
+/// shape is a contract: `schema` goes up when a field is removed or changes
+/// meaning.
+fn list_json(registry: &[ModelEntry], dir: &Path) -> Result<String> {
+    let models: Vec<serde_json::Value> = registry
+        .iter()
+        .map(|entry| {
+            serde_json::json!({
+                "name": entry.name,
+                "tag": entry.tag,
+                "version": entry.version,
+                "size_bytes": entry.size_bytes,
+                "saved_at": entry.saved_at,
+                "git_commit": entry.git_commit,
+                "source_path": entry.source_path,
+                "path": dir.join(&entry.name).join(&entry.tag).display().to_string(),
+            })
+        })
+        .collect();
+    Ok(serde_json::to_string(&serde_json::json!({
+        "schema": 1,
+        "models": models,
+    }))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_list_is_json_other_programs_can_rely_on() {
+        let registry = vec![ModelEntry {
+            name: "resnet".into(),
+            version: "1.0.0".into(),
+            tag: "latest".into(),
+            source_path: "./ckpt".into(),
+            saved_at: "2026-11-10T12:00:00+00:00".into(),
+            git_commit: None,
+            size_bytes: 2048,
+        }];
+        let text = list_json(&registry, Path::new("/home/u/.zernel/models")).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(json["schema"], 1);
+        assert_eq!(json["models"][0]["name"], "resnet");
+        assert_eq!(json["models"][0]["size_bytes"], 2048);
+        assert!(json["models"][0]["git_commit"].is_null());
+        assert!(json["models"][0]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("resnet/latest"));
+    }
+
+    #[test]
+    fn an_empty_registry_is_an_empty_list() {
+        let json: serde_json::Value =
+            serde_json::from_str(&list_json(&[], Path::new("/x")).unwrap()).unwrap();
+        assert_eq!(json["models"].as_array().unwrap().len(), 0);
+    }
 }

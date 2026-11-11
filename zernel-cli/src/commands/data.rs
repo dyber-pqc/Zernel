@@ -1,32 +1,53 @@
-// Copyright (C) 2026 Dyber, Inc. — Proprietary
+// Copyright (C) 2026 Dyber, Inc. Proprietary.
 
-//! zernel data — Dataset management
+//! zernel data: looking at datasets and preparing them.
 
+use crate::datasets::profile::{self, thousands};
+use crate::datasets::{readspeed, split};
 use anyhow::{Context, Result};
 use clap::Subcommand;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[derive(Subcommand)]
 pub enum DataCommands {
-    /// Profile a dataset (stats, types, size)
+    /// Summarise a dataset: columns, kinds, missing values, copies of rows
     Profile {
-        /// Path to dataset file or directory
+        /// A .csv, .tsv, .jsonl or .ndjson file, or a folder to count
         path: String,
+        /// Print JSON for other programs to read (one file only)
+        #[arg(long)]
+        json: bool,
+        /// With a file: how many rows to show as they are
+        #[arg(long, default_value_t = profile::DEFAULT_PREVIEW_ROWS)]
+        rows: usize,
+        /// The first line of the file is data, not column names
+        #[arg(long)]
+        no_header: bool,
     },
-    /// Split dataset into train/val/test
+    /// Split a data file into train, validation and test files. The file
+    /// itself is not changed
     Split {
-        /// Path to dataset directory
+        /// A .csv, .tsv, .jsonl or .ndjson file
         path: String,
-        /// Training fraction
+        /// Share of the rows for training
         #[arg(long, default_value = "0.8")]
         train: f64,
-        /// Validation fraction
+        /// Share of the rows for validation. The rest is the test part
         #[arg(long, default_value = "0.1")]
         val: f64,
-        /// Random seed
+        /// The same seed gives the same split
         #[arg(long, default_value = "42")]
         seed: u64,
+        /// Folder for the new files. Without it: beside the file
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Replace files from an earlier split
+        #[arg(long)]
+        force: bool,
+        /// The first line of the file is data, not column names
+        #[arg(long)]
+        no_header: bool,
     },
     /// Cache dataset to fast storage
     Cache {
@@ -36,22 +57,36 @@ pub enum DataCommands {
         #[arg(long)]
         to: String,
     },
-    /// Shard dataset for distributed training
+    /// Deal the rows of a data file out to a number of files of equal
+    /// size. The file itself is not changed
     Shard {
-        /// Path to dataset
+        /// A .csv, .tsv, .jsonl or .ndjson file
         path: String,
         /// Number of shards
         #[arg(long, default_value = "8")]
         shards: u32,
+        /// Deal the rows in an order that depends on this seed. Without
+        /// it: row by row in turn
+        #[arg(long)]
+        seed: Option<u64>,
+        /// Folder for the new files. Without it: beside the file
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Replace files from an earlier run
+        #[arg(long)]
+        force: bool,
+        /// The first line of the file is data, not column names
+        #[arg(long)]
+        no_header: bool,
     },
-    /// Benchmark DataLoader throughput
+    /// Measure how fast the files under a path can be read
     Benchmark {
-        /// Path to dataset
+        /// A file, or a folder whose files are all read once
         #[arg(default_value = ".")]
         path: String,
-        /// Number of workers
-        #[arg(long, default_value = "4")]
-        workers: u32,
+        /// How many files are read at the same time
+        #[arg(long, default_value = "1")]
+        threads: usize,
     },
     /// Serve dataset over network for multi-node training
     Serve {
@@ -65,60 +100,49 @@ pub enum DataCommands {
 
 pub async fn run(cmd: DataCommands) -> Result<()> {
     match cmd {
-        DataCommands::Profile { path } => {
+        DataCommands::Profile {
+            path,
+            json,
+            rows,
+            no_header,
+        } => {
             let p = Path::new(&path);
             if !p.exists() {
                 anyhow::bail!("path not found: {path}");
             }
 
-            println!("Dataset Profile: {path}");
-            println!("{}", "=".repeat(60));
-
             if p.is_file() {
+                if profile::Format::of(p).is_some() {
+                    let summary = profile::profile(p, rows, !no_header)?;
+                    if json {
+                        println!("{}", serde_json::to_string(&summary)?);
+                    } else {
+                        print!("{}", profile::to_text(&summary));
+                    }
+                    return Ok(());
+                }
+                if json {
+                    anyhow::bail!(
+                        "{path} is not a kind of file this reads. It reads .csv, .tsv, .jsonl and .ndjson."
+                    );
+                }
                 let size = p.metadata()?.len();
                 let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+                println!("Dataset Profile: {path}");
+                println!("{}", "=".repeat(60));
                 println!("  Type:     file ({ext})");
                 println!("  Size:     {}", format_size(size));
-
-                match ext {
-                    "parquet" => {
-                        let out = Command::new("python3")
-                            .args([
-                                "-c",
-                                &format!(
-                                    "import pyarrow.parquet as pq; \
-                                 f=pq.read_metadata('{path}'); \
-                                 print(f'  Rows:     {{f.num_rows}}'); \
-                                 print(f'  Columns:  {{f.num_columns}}'); \
-                                 print(f'  Row Groups: {{f.num_row_groups}}'); \
-                                 s=pq.read_schema('{path}'); \
-                                 for i in range(min(10,len(s))): print(f'    {{s.field(i)}}')"
-                                ),
-                            ])
-                            .output();
-                        if let Ok(o) = out {
-                            print!("{}", String::from_utf8_lossy(&o.stdout));
-                        }
-                    }
-                    "csv" | "tsv" => {
-                        let lines = std::io::BufRead::lines(std::io::BufReader::new(
-                            std::fs::File::open(p)?,
-                        ))
-                        .count();
-                        println!("  Rows:     {lines}");
-                    }
-                    "json" | "jsonl" => {
-                        let lines = std::io::BufRead::lines(std::io::BufReader::new(
-                            std::fs::File::open(p)?,
-                        ))
-                        .count();
-                        println!("  Lines:    {lines}");
-                    }
-                    _ => {
-                        println!("  (use .parquet/.csv/.json for detailed stats)");
-                    }
+                println!("  Summaries are made of .csv, .tsv, .jsonl and .ndjson files.");
+                if ext.eq_ignore_ascii_case("parquet") {
+                    println!("  Parquet files are not read yet.");
                 }
             } else {
+                if json {
+                    anyhow::bail!("--json summarises one file, and {path} is a folder");
+                }
+                println!("Dataset Profile: {path}");
+                println!("{}", "=".repeat(60));
+
                 // Directory — count files and total size
                 let mut total_size = 0u64;
                 let mut file_count = 0u64;
@@ -171,29 +195,28 @@ pub async fn run(cmd: DataCommands) -> Result<()> {
             train,
             val,
             seed,
+            out,
+            force,
+            no_header,
         } => {
-            let test = 1.0 - train - val;
-            println!("Splitting {path}: train={train} val={val} test={test} seed={seed}");
-
-            let code = format!(
-                "import os, random, shutil; random.seed({seed}); \
-                 files=[f for f in os.listdir('{path}') if os.path.isfile(os.path.join('{path}',f))]; \
-                 random.shuffle(files); n=len(files); \
-                 nt=int(n*{train}); nv=int(n*{val}); \
-                 for split,fs in [('train',files[:nt]),('val',files[nt:nt+nv]),('test',files[nt+nv:])]: \
-                     d=os.path.join('{path}',split); os.makedirs(d,exist_ok=True); \
-                     for f in fs: shutil.move(os.path.join('{path}',f),os.path.join(d,f)); \
-                     print(f'  {{split}}: {{len(fs)}} files')"
+            let target = split::Target {
+                out,
+                force,
+                no_header,
+            };
+            let parts = split::split(Path::new(&path), train, val, seed, &target)?;
+            let rows: u64 = parts.iter().map(|p| p.rows).sum();
+            println!(
+                "Split {path}: {} {}, seed {seed}",
+                thousands(rows),
+                if rows == 1 { "row" } else { "rows" }
             );
-            let output = Command::new("python3").args(["-c", &code]).output()?;
-            print!("{}", String::from_utf8_lossy(&output.stdout));
-            if !output.status.success() {
-                print!("{}", String::from_utf8_lossy(&output.stderr));
-            }
+            print!("{}", parts_text(&parts));
+            println!("{path} itself was not changed.");
         }
 
         DataCommands::Cache { source, to } => {
-            println!("Caching {source} → {to}");
+            println!("Caching {source} to {to}");
             let status = Command::new("rsync")
                 .args(["-avh", "--progress", &source, &to])
                 .status()
@@ -203,51 +226,99 @@ pub async fn run(cmd: DataCommands) -> Result<()> {
             }
         }
 
-        DataCommands::Shard { path, shards } => {
-            println!("Sharding {path} into {shards} shards...");
-            let code = format!(
-                "import os, shutil; \
-                 files=sorted([f for f in os.listdir('{path}') if os.path.isfile(os.path.join('{path}',f))]); \
-                 for i in range({shards}): \
-                     d=os.path.join('{path}',f'shard-{{i:04d}}'); os.makedirs(d,exist_ok=True); \
-                 for i,f in enumerate(files): \
-                     shard=i%{shards}; \
-                     shutil.move(os.path.join('{path}',f),os.path.join('{path}',f'shard-{{shard:04d}}',f)); \
-                 for i in range({shards}): \
-                     d=os.path.join('{path}',f'shard-{{i:04d}}'); \
-                     n=len(os.listdir(d)); print(f'  shard-{{i:04d}}: {{n}} files')"
+        DataCommands::Shard {
+            path,
+            shards,
+            seed,
+            out,
+            force,
+            no_header,
+        } => {
+            let target = split::Target {
+                out,
+                force,
+                no_header,
+            };
+            let parts = split::shard(Path::new(&path), shards, seed, &target)?;
+            let rows: u64 = parts.iter().map(|p| p.rows).sum();
+            println!(
+                "Sharded {path}: {} {} into {} {}{}",
+                thousands(rows),
+                if rows == 1 { "row" } else { "rows" },
+                parts.len(),
+                if parts.len() == 1 { "file" } else { "files" },
+                match seed {
+                    Some(seed) => format!(", seed {seed}"),
+                    None => ", row by row in turn".to_string(),
+                }
             );
-            let output = Command::new("python3").args(["-c", &code]).output()?;
-            print!("{}", String::from_utf8_lossy(&output.stdout));
+            print!("{}", parts_text(&parts));
+            println!("{path} itself was not changed.");
         }
 
-        DataCommands::Benchmark { path, workers } => {
-            println!("DataLoader Benchmark (path: {path}, workers: {workers})");
-            let code = format!(
-                "import torch,time; from torch.utils.data import DataLoader,TensorDataset; \
-                 ds=TensorDataset(torch.randn(10000,3,224,224),torch.randint(0,1000,(10000,))); \
-                 for w in [0,1,2,4,{workers}]: \
-                     dl=DataLoader(ds,batch_size=64,num_workers=w,pin_memory=True); \
-                     t0=time.time(); [None for _ in dl]; t1=time.time(); \
-                     print(f'  workers={{w}}: {{10000/(t1-t0):.0f}} samples/s')"
-            );
-            let output = Command::new("python3").args(["-c", &code]).output()?;
-            print!("{}", String::from_utf8_lossy(&output.stdout));
-            if !output.status.success() {
-                print!("{}", String::from_utf8_lossy(&output.stderr));
+        DataCommands::Benchmark { path, threads } => {
+            println!("Reading speed: {path}");
+            let speed = readspeed::measure(Path::new(&path), threads)?;
+            print!("{}", speed_text(&speed));
+            if speed.files == 0 {
+                anyhow::bail!("None of the files under {path} could be read.");
             }
         }
 
         DataCommands::Serve { path, port } => {
             println!("Serving dataset at {path} on port {port}...");
             println!("URL: http://0.0.0.0:{port}");
-            let status = Command::new("python3")
+            let status = crate::python::command()
                 .args(["-m", "http.server", &port.to_string(), "--directory", &path])
                 .status()?;
             let _ = status;
         }
     }
     Ok(())
+}
+
+/// One line for each file a split or a sharding wrote.
+fn parts_text(parts: &[split::Part]) -> String {
+    let name_width = parts.iter().map(|p| p.name.len()).max().unwrap_or(0);
+    let counts: Vec<String> = parts.iter().map(|p| thousands(p.rows)).collect();
+    let count_width = counts.iter().map(String::len).max().unwrap_or(0);
+    let mut out = String::new();
+    for (part, count) in parts.iter().zip(&counts) {
+        out.push_str(&format!(
+            "  {:<name_width$}  {:>count_width$} {}  {}\n",
+            part.name,
+            count,
+            if part.rows == 1 { "row " } else { "rows" },
+            part.path.display()
+        ));
+    }
+    out
+}
+
+fn speed_text(speed: &readspeed::ReadSpeed) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("  Files:    {}", thousands(speed.files)));
+    if speed.unreadable > 0 {
+        out.push_str(&format!(
+            " ({} could not be read)",
+            thousands(speed.unreadable)
+        ));
+    }
+    out.push('\n');
+    out.push_str(&format!("  Size:     {}\n", format_size(speed.bytes)));
+    out.push_str(&format!("  Readers:  {} at a time\n", speed.threads));
+    out.push_str(&format!("  Time:     {:.3} s\n", speed.seconds));
+    if let (Some(megabytes), Some(files)) = (speed.megabytes_per_second(), speed.files_per_second())
+    {
+        out.push_str(&format!(
+            "  Speed:    {megabytes:.1} MB/s, {files:.0} files/s\n"
+        ));
+    }
+    out.push_str(
+        "  A file read a moment ago comes from memory, not from the disk.\n  \
+         The first run after the machine starts is the one that shows the disk.\n",
+    );
+    out
 }
 
 fn format_size(bytes: u64) -> String {

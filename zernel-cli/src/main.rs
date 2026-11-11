@@ -3,8 +3,10 @@
 #![allow(dead_code)]
 
 mod commands;
+mod datasets;
 mod experiments;
 mod pqc;
+mod python;
 mod telemetry;
 pub mod validation;
 mod zql;
@@ -14,12 +16,12 @@ use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(name = "zernel")]
-#[command(about = "Zernel — AI-Native ML Developer Environment")]
+#[command(about = "Zernel: tools for training, serving and tracking models")]
 #[command(version)]
 #[command(after_help = "Examples:
   zernel init my-project         Scaffold a new ML project
   zernel run train.py            Run with automatic tracking
-  zernel watch                   Live GPU + training dashboard
+  zernel watch                   What zerneld reports about the GPUs
   zernel gpu status              GPU management
   zernel bench all               Run ML benchmark suite
   zernel debug why-slow          Diagnose training bottlenecks
@@ -42,21 +44,28 @@ enum Commands {
     Init { name: String },
     /// Run a training script with automatic telemetry and experiment tracking
     Run {
+        /// The Python script to run
         script: String,
-        #[arg(trailing_var_arg = true)]
+        /// Arguments for the script. Named ones (--lr 0.01) are recorded
+        /// as the settings of the run
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Live dashboard — GPU utilization, training metrics, eBPF telemetry
-    Watch,
+    /// Full-screen view of what zerneld reports about this machine's GPUs
+    Watch {
+        /// Show built-in, invented figures instead of this machine's
+        #[arg(long)]
+        demo: bool,
+    },
     /// Diagnose environment issues
     Doctor,
-    /// GPU management — top, mem, kill, lock, health
+    /// GPU management: top, mem, kill, lock, health
     #[command(subcommand)]
     Gpu(commands::gpu::GpuCommands),
-    /// ML benchmark suite — gpu, nccl, dataloader, memory, e2e
+    /// Benchmarks of this machine with PyTorch: all, quick, gpu, dataloader, memory, e2e
     #[command(subcommand)]
     Bench(commands::bench::BenchCommands),
-    /// ML training debugger — why-slow, oom, nan, hang
+    /// ML training debugger: why-slow, oom, nan, hang
     #[command(subcommand)]
     Debug(commands::debug::DebugCommands),
     /// Experiment tracking
@@ -71,13 +80,13 @@ enum Commands {
         #[arg(long)]
         grep: Option<String>,
     },
-    /// Dataset management — profile, split, cache, shard
+    /// Dataset management: profile, split, cache, shard
     #[command(subcommand)]
     Data(commands::data::DataCommands),
     /// Model registry
     #[command(subcommand)]
     Model(commands::model::ModelCommands),
-    /// Unified inference server — start, stop, benchmark
+    /// Unified inference server: start, stop, benchmark
     #[command(subcommand)]
     Serve(commands::serve::ServeCommands),
     /// Private model & dataset hub
@@ -86,25 +95,25 @@ enum Commands {
     /// Distributed job management
     #[command(subcommand)]
     Job(commands::job::JobCommands),
-    /// GPU cluster management — add, status, sync, run, drain
+    /// GPU cluster management: add, status, sync, run, drain
     #[command(subcommand)]
     Cluster(commands::cluster::ClusterCommands),
-    /// Environment management — snapshot, diff, reproduce, export
+    /// Environment management: snapshot, diff, reproduce, export
     #[command(subcommand)]
     Env(commands::env::EnvCommands),
     /// Smart GPU power management & energy tracking
     #[command(subcommand)]
     Power(commands::power::PowerCommands),
-    /// Training optimizations — precision, memory, checkpoints, NUMA
+    /// Training optimizations: precision, memory, checkpoints, NUMA
     #[command(subcommand)]
     Optimize(commands::optimize::OptimizeCommands),
-    /// Autonomous training optimizer — monitors and fixes problems automatically
+    /// Watches a training run and reports problems it sees in the loss
     #[command(subcommand)]
     Autopilot(commands::autopilot::AutopilotCommands),
-    /// GPU cloud management — launch, manage, destroy clusters
+    /// GPU cloud management: launch, manage, destroy clusters
     #[command(subcommand)]
     Cloud(commands::cloud::CloudCommands),
-    /// Model marketplace — publish, browse, download, deploy
+    /// Model marketplace: publish, browse, download, deploy
     #[command(subcommand)]
     Marketplace(commands::marketplace::MarketplaceCommands),
     /// Adaptive kernel parameter tuning based on hardware
@@ -119,19 +128,19 @@ enum Commands {
     /// System hardening for production ML
     #[command(subcommand)]
     Secure(commands::secure::SecureCommands),
-    /// GPU fleet management — cost attribution, idle detection, capacity planning
+    /// GPU fleet management: cost attribution, idle detection, capacity planning
     #[command(subcommand)]
     Fleet(commands::fleet::FleetCommands),
     /// Experiment history, lineage and signature checks for audits
     #[command(subcommand)]
     Audit(commands::audit::AuditCommands),
-    /// Developer onboarding — one-command setup, env sync, sharing
+    /// Developer onboarding: one-command setup, env sync, sharing
     #[command(subcommand)]
     Onboard(commands::onboard::OnboardCommands),
     /// Post-quantum signatures and encryption for files (ML-DSA, ML-KEM)
     #[command(subcommand)]
     Pqc(commands::pqc::PqcCommands),
-    /// GPU cost tracking — summary, budget, report
+    /// GPU cost tracking: summary, budget, report
     #[command(subcommand)]
     Cost(commands::cost::CostCommands),
     /// Jupyter notebook management
@@ -139,22 +148,54 @@ enum Commands {
     Notebook(commands::notebook::NotebookCommands),
     /// Query experiments, jobs, models with ZQL
     Query { query: String },
-    /// Install ML tools (pytorch, ollama, jupyter, etc.)
-    Install { tool: String },
+    /// Install ML tools for this user: PyTorch, Ollama and others (see --list)
+    Install(commands::install::InstallArgs),
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+/// Lets a closed pipe end the program, as it ends other command line
+/// programs. Rust ignores the signal by default, which turns
+/// `zernel exp list | head -3` into a failed write and, through `println!`,
+/// into a panic with a backtrace hint.
+#[cfg(unix)]
+fn end_quietly_on_a_closed_pipe() {
+    // SAFETY: called once at start-up, before anything else is running,
+    // and SIG_DFL is a valid disposition for SIGPIPE.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+}
+
+#[cfg(not(unix))]
+fn end_quietly_on_a_closed_pipe() {}
+
+fn main() -> Result<()> {
+    // First, while this is the only thread: put the Zernel ML environment
+    // on the path of everything this program starts.
+    python::enter_environment();
+
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(run())
+}
+
+async fn run() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(std::env::var("ZERNEL_LOG").unwrap_or_else(|_| "zernel=warn".into()))
         .init();
 
     let cli = Cli::parse();
 
+    // `zernel run` must outlive its terminal to finish the record of the
+    // run, and deals with failed writes itself. Everything else only prints.
+    if !matches!(cli.command, Commands::Run { .. }) {
+        end_quietly_on_a_closed_pipe();
+    }
+
     match cli.command {
         Commands::Init { name } => commands::init::run(&name).await,
         Commands::Run { script, args } => commands::run::run(&script, &args).await,
-        Commands::Watch => commands::watch::run().await,
+        Commands::Watch { demo } => commands::watch::run(demo).await,
         Commands::Doctor => commands::doctor::run().await,
         Commands::Gpu(cmd) => commands::gpu::run(cmd).await,
         Commands::Bench(cmd) => commands::bench::run(cmd).await,
@@ -188,17 +229,6 @@ async fn main() -> Result<()> {
             println!("{result}");
             Ok(())
         }
-        Commands::Install { tool } => {
-            let status = std::process::Command::new("zernel-install")
-                .arg(&tool)
-                .status();
-            match status {
-                Ok(s) if s.success() => Ok(()),
-                _ => {
-                    println!("zernel-install not in PATH. Run: sudo cp distro/scripts/zernel-install /usr/local/bin/");
-                    Ok(())
-                }
-            }
-        }
+        Commands::Install(args) => commands::install::run(args),
     }
 }

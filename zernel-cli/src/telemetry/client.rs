@@ -10,6 +10,11 @@ use tracing::{debug, warn};
 /// Must match the JSON format from AggregatedMetrics::to_ws_snapshot().
 #[derive(Debug, Clone, Deserialize)]
 pub struct TelemetrySnapshot {
+    /// Where zerneld says its figures come from: "nvidia-smi",
+    /// "simulator" or "none". Absent from a zerneld that predates the
+    /// field, and then nothing may be presented as measured.
+    #[serde(default)]
+    pub source: Option<String>,
     #[serde(default)]
     pub gpu_utilization: Vec<GpuEntry>,
     #[serde(default)]
