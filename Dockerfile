@@ -54,7 +54,7 @@ RUN mkdir -p /etc/zernel /root/.zernel
 # Ports: Prometheus metrics, WebSocket telemetry, Dashboard
 EXPOSE 9091 9092 3000
 
-# Default: run zerneld in simulate mode
-# Override with: docker run zernel zernel-scheduler
+# Default: zerneld reporting the GPUs the container was given
+# (docker run --gpus all). Without a GPU it reports that there is none.
+# For invented figures to develop against: docker run zernel --simulate
 ENTRYPOINT ["zerneld"]
-CMD ["--simulate"]

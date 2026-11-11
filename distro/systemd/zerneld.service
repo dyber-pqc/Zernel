@@ -1,4 +1,4 @@
-# Zernel eBPF Observability Daemon
+# Zernel GPU telemetry daemon
 # Copyright (C) 2026 Dyber, Inc.
 #
 # Install: sudo cp zerneld.service /etc/systemd/system/
@@ -7,10 +7,17 @@
 # Logs:    journalctl -u zerneld -f
 
 [Unit]
-Description=Zernel eBPF Observability Daemon
+# It reads GPU memory from nvidia-smi. The eBPF probes in the source tree
+# are not part of the build yet (docs/ml-audit.md), so the name does not
+# promise them.
+Description=Zernel GPU telemetry daemon
 Documentation=https://github.com/dyber-pqc/Zernel/blob/main/docs/ebpf.md
 After=network.target nvidia-persistenced.service
 Wants=nvidia-persistenced.service
+# Without the NVIDIA driver there is nothing to report, so it is not
+# started. systemctl status then says this condition was not met. It
+# starts by itself on the first boot after the driver is installed.
+ConditionPathExists=/usr/bin/nvidia-smi
 
 [Service]
 Type=simple

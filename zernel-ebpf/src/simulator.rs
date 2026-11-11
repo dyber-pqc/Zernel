@@ -1,7 +1,9 @@
 // Copyright (C) 2026 Dyber, Inc. — GPL-2.0
 
-//! Generates simulated ML workload telemetry for development and demos.
-//! Used when BPF probes are unavailable (non-Linux or no root).
+//! Invented ML workload telemetry, for developing against.
+//! Runs only when zerneld is started with --simulate, and every output is
+//! then labelled source=simulator. It is never a fallback: a machine with no
+//! GPU reports none (see select_source in main.rs).
 
 use crate::aggregation::AggregatedMetrics;
 use std::sync::Arc;

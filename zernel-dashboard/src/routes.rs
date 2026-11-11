@@ -42,7 +42,7 @@ async fn index() -> Html<String> {
             <p class="muted">Connecting to zerneld...</p>
         </div>
 
-        <h2>eBPF Metrics</h2>
+        <h2>Probe timings</h2>
         <div id="telemetry-section">
             <p class="muted">Waiting for data...</p>
         </div>

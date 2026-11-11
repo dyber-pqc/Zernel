@@ -3,9 +3,46 @@
 use serde::Serialize;
 use std::collections::HashMap;
 
+/// Where the figures in an `AggregatedMetrics` come from.
+///
+/// Every output carries it, so that invented figures cannot be taken for
+/// measurements and an empty answer cannot be taken for an idle GPU.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Source {
+    /// No NVIDIA driver was found. Nothing is reported.
+    #[default]
+    #[serde(rename = "none")]
+    None,
+    /// GPU memory read from `nvidia-smi` on this machine.
+    #[serde(rename = "nvidia-smi")]
+    NvidiaSmi,
+    /// Invented figures, served only under `--simulate`.
+    #[serde(rename = "simulator")]
+    Simulator,
+}
+
+impl Source {
+    /// The name used in the metrics, the stream and the logs.
+    pub fn name(self) -> &'static str {
+        match self {
+            Source::None => "none",
+            Source::NvidiaSmi => "nvidia-smi",
+            Source::Simulator => "simulator",
+        }
+    }
+}
+
+impl std::fmt::Display for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
 /// Aggregated metrics computed from raw BPF events.
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct AggregatedMetrics {
+    /// Where everything below comes from.
+    pub source: Source,
     pub gpu_memory: HashMap<String, GpuMemMetrics>,
     pub cuda_latency: HashMap<u32, LatencyHistogram>,
     pub nccl_duration: HashMap<String, LatencyHistogram>,
@@ -48,6 +85,15 @@ impl AggregatedMetrics {
     /// Format as Prometheus text exposition.
     pub fn to_prometheus(&self) -> String {
         let mut out = String::with_capacity(4096);
+
+        // Where the figures come from, first, so that nobody reads the
+        // rest without it.
+        out.push_str("# HELP zernel_telemetry_source Where these figures come from: nvidia-smi (this machine), simulator (invented, --simulate) or none (no NVIDIA driver, nothing reported)\n");
+        out.push_str("# TYPE zernel_telemetry_source gauge\n");
+        out.push_str(&format!(
+            "zernel_telemetry_source{{source=\"{}\"}} 1\n",
+            self.source.name()
+        ));
 
         // GPU Memory
         out.push_str("# HELP zernel_gpu_memory_used_bytes Current GPU memory usage\n");
@@ -126,6 +172,7 @@ impl AggregatedMetrics {
     /// Build a JSON snapshot for WebSocket push to CLI.
     pub fn to_ws_snapshot(&self) -> serde_json::Value {
         serde_json::json!({
+            "source": self.source.name(),
             "gpu_utilization": self.gpu_memory.iter().map(|(k, v)| {
                 serde_json::json!({
                     "key": k,
@@ -252,5 +299,44 @@ mod tests {
         let m = AggregatedMetrics::default();
         let snap = m.to_ws_snapshot();
         assert!(snap.is_object());
+    }
+
+    #[test]
+    fn a_machine_without_a_gpu_reports_none_and_no_figures() {
+        let m = AggregatedMetrics::default();
+        assert_eq!(m.source, Source::None);
+        let prom = m.to_prometheus();
+        assert!(prom.contains("zernel_telemetry_source{source=\"none\"} 1"));
+        // Not one series about a GPU, a process or a latency.
+        let series: Vec<&str> = prom
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.is_empty())
+            .collect();
+        assert_eq!(series, ["zernel_telemetry_source{source=\"none\"} 1"]);
+        let snap = m.to_ws_snapshot();
+        assert_eq!(snap["source"], "none");
+        assert_eq!(snap["gpu_utilization"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn every_output_names_its_source() {
+        for (source, name) in [
+            (Source::None, "none"),
+            (Source::NvidiaSmi, "nvidia-smi"),
+            (Source::Simulator, "simulator"),
+        ] {
+            let mut m = AggregatedMetrics {
+                source,
+                ..AggregatedMetrics::default()
+            };
+            m.record_gpu_mem(1000, 0, 1, 2);
+            assert!(m
+                .to_prometheus()
+                .contains(&format!("zernel_telemetry_source{{source=\"{name}\"}} 1")));
+            assert_eq!(m.to_ws_snapshot()["source"], name);
+            // The whole state, as served at /json.
+            assert_eq!(serde_json::to_value(&m).unwrap()["source"], name);
+            assert_eq!(source.to_string(), name);
+        }
     }
 }
