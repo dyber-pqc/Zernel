@@ -91,7 +91,7 @@ pub async fn run(cmd: OnboardCommands) -> Result<()> {
             // Step 3: Create project
             println!();
             println!("[3/5] Creating project: {name}...");
-            let _ = crate::commands::init::run(&name).await;
+            let _ = crate::commands::init::run(&name, None).await;
 
             // Step 4: Environment snapshot
             println!();

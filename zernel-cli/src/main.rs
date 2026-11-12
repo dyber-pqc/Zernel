@@ -40,8 +40,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Initialize a new ML project
-    Init { name: String },
+    /// Make a new ML project with a training script that runs as it is
+    Init {
+        /// The folder to make, in the folder you are in
+        name: String,
+        /// The starter script. Without this: PyTorch where it is installed,
+        /// plain Python otherwise
+        #[arg(long, value_enum)]
+        template: Option<commands::init::Template>,
+    },
     /// Run a training script with automatic telemetry and experiment tracking
     Run {
         /// The Python script to run
@@ -193,7 +200,7 @@ async fn run() -> Result<()> {
     }
 
     match cli.command {
-        Commands::Init { name } => commands::init::run(&name).await,
+        Commands::Init { name, template } => commands::init::run(&name, template).await,
         Commands::Run { script, args } => commands::run::run(&script, &args).await,
         Commands::Watch { demo } => commands::watch::run(demo).await,
         Commands::Doctor => commands::doctor::run().await,

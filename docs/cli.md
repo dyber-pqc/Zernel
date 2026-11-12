@@ -19,10 +19,12 @@ cargo install --path zernel-cli
 
 ### `zernel init <name>`
 
-Scaffold a new ML project.
+Makes a new project folder with a training script that runs as it is.
 
 ```bash
 zernel init my-project
+zernel init my-project --template pytorch
+cd my-project && zernel run train.py
 ```
 
 Creates:
@@ -35,6 +37,21 @@ my-project/
   configs/      # Training configs
   scripts/      # Utility scripts
 ```
+
+`train.py` trains on made-up points, so that there is something to run
+before your own data is here, and prints its loss and accuracy for every
+epoch, which `zernel run` records. There are two starters:
+
+| Template | What it is |
+|---|---|
+| `pytorch` | A small network trained with PyTorch. It runs on a GPU when PyTorch finds one, and saves its weights under `models/` |
+| `plain` | A line fitted with nothing but what comes with Python |
+
+Without `--template`, the PyTorch starter is written where the Python
+that Zernel starts can import PyTorch, and the plain one otherwise.
+
+Nothing that is already there is replaced: a folder that holds a
+`train.py` or a `zernel.toml` is refused before anything is written.
 
 ### `zernel run <script> [args...]`
 

@@ -49,8 +49,13 @@ fn zernel_help() {
     let output = run_zernel(&["--help"]);
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("AI-Native"));
+    assert!(stdout.contains("tools for training, serving and tracking models"));
+    assert!(
+        !stdout.contains('\u{2014}'),
+        "the help has no long dashes: {stdout}"
+    );
     assert!(stdout.contains("init"));
+    assert!(stdout.contains("install"));
     assert!(stdout.contains("run"));
     assert!(stdout.contains("watch"));
     assert!(stdout.contains("exp"));
@@ -65,7 +70,9 @@ fn zernel_init_creates_project() {
     let tmp = tempfile::tempdir().unwrap();
     let project_name = "test-project";
 
-    let output = run_zernel_in(tmp.path(), &["init", project_name]);
+    // The plain starter is asked for by name: left to itself, init takes
+    // the PyTorch one on a machine that has PyTorch.
+    let output = run_zernel_in(tmp.path(), &["init", project_name, "--template", "plain"]);
     assert!(
         output.status.success(),
         "init failed: {}",
@@ -83,7 +90,45 @@ fn zernel_init_creates_project() {
     // Verify zernel.toml content
     let config = std::fs::read_to_string(project_dir.join("zernel.toml")).unwrap();
     assert!(config.contains(project_name));
-    assert!(config.contains("pytorch"));
+    assert!(config.contains("framework = \"none\""));
+
+    // The starter runs as it is, and the run is recorded with its metrics.
+    let run = Command::new(zernel_bin())
+        .args(["run", "train.py", "--epochs", "3"])
+        .current_dir(&project_dir)
+        .env("HOME", tmp.path())
+        .env("USERPROFILE", tmp.path())
+        .env_remove("ZERNEL_PYTHON")
+        .env_remove("VIRTUAL_ENV")
+        .env_remove("CONDA_PREFIX")
+        .env("ZERNEL_LOG", "zernel=error")
+        .output()
+        .expect("failed to execute zernel");
+    let said = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success(), "the starter failed: {said}");
+    assert!(said.contains("accuracy:"), "{said}");
+    assert!(said.contains("Done"), "{said}");
+
+    // A second init of the same name writes nothing and says so.
+    std::fs::write(project_dir.join("train.py"), "print('mine')\n").unwrap();
+    let again = run_zernel_in(tmp.path(), &["init", project_name]);
+    assert!(!again.status.success());
+    assert!(String::from_utf8_lossy(&again.stderr).contains("already holds a train.py"));
+    assert_eq!(
+        std::fs::read_to_string(project_dir.join("train.py")).unwrap(),
+        "print('mine')\n"
+    );
+}
+
+#[test]
+fn zernel_init_takes_the_pytorch_starter_when_asked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let output = run_zernel_in(tmp.path(), &["init", "net", "--template", "pytorch"]);
+    assert!(output.status.success());
+    let script = std::fs::read_to_string(tmp.path().join("net").join("train.py")).unwrap();
+    assert!(script.contains("import torch"));
+    let config = std::fs::read_to_string(tmp.path().join("net").join("zernel.toml")).unwrap();
+    assert!(config.contains("framework = \"pytorch\""));
 }
 
 #[test]
