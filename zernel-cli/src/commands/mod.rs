@@ -23,6 +23,7 @@ pub mod log;
 pub mod marketplace;
 pub mod migrate;
 pub mod model;
+pub mod model_origin;
 pub mod notebook;
 pub mod onboard;
 pub mod optimize;

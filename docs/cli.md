@@ -192,17 +192,95 @@ zernel exp delete exp-20260330-142315-a1b2c3d4
 
 ### `zernel model save <path>`
 
-Save a model checkpoint to the local registry.
+Keep a checkpoint, a file or a folder, under a name and a tag. The files
+are copied to `~/.zernel/models/<name>/<tag>`.
 
 ```bash
 zernel model save ./checkpoints/epoch-10 --name llama3-v1 --tag production
+zernel model save models/starter.pt --name starter --tag v1 --run exp-20261112-024050-27430058
+zernel model save models/starter.pt --name starter --tag v1 --no-sign
 ```
 
-Saves: checkpoint files + git commit + metadata.
+Saving under a name and tag that are taken puts the new files in the
+place of the old ones. The old files and their signature are removed
+once the new copy is complete.
+
+With the files, `zernel` notes where the model came from, its origin:
+
+- **The run that wrote it.** Without `--run`, this is the run that was
+  started in a folder holding the checkpoint and was going when the
+  checkpoint was last written. A file written after a run ended is not
+  that run's, however soon after. Where no run fits, or more than one,
+  none is named and the output says so: nothing is guessed, because the
+  answer may be signed. `--run <id>` names the run yourself.
+- **Of that run:** the script as it was named and its SHA-256 as it was
+  when the run started, the git commit and whether tracked files had
+  changes that were not committed, the settings, the last value of each
+  metric, its state and its times. Not the folder it ran in: the origin
+  is meant to be passed on, and a path would carry your user name.
+
+`zernel run` writes the folder, the path of the script and its hash to
+`context.json` in the folder of the run. Runs from before it did so are
+never found, only named.
+
+**Signing.** Where you have a key named `default`
+(`zernel pqc keygen`), the model is signed as it is saved, with ML-DSA.
+`--key <name>` signs with another key, and fails before anything is
+saved when that key cannot be used. `--no-sign` saves without a
+signature. The signature is the one `zernel pqc sign` makes
+([Signatures](#signatures)), over every file of the model, with the
+origin inside what is signed. Files and origin are bound together:
+neither can be changed afterwards without `zernel model verify` saying
+so.
+
+### `zernel model sign <name:tag>`
+
+Sign a model that was saved without a signature.
+
+```bash
+zernel model sign starter:v1
+zernel model sign starter:v1 --key release
+```
+
+The origin that was noted when the model was saved goes inside what is
+signed. It describes the files as they were saved, so a model whose
+files have changed since is refused: save it again from files you trust.
+A signature another key made is left alone unless `--replace` is given.
+
+### `zernel model verify <name:tag>`
+
+Check the signature of a saved model. Every file is read. It exits with
+0 only for a valid signature over unchanged files.
+
+```bash
+zernel model verify starter:v1
+zernel model verify starter:v1 --pub their.pub.pem   # against a public key file
+zernel model verify starter:v1 --json
+```
+
+| Finding | `state` | Meaning |
+|---|---|---|
+| `VALID` | `valid` | These are the files a key you hold the public half of signed |
+| `CHANGED` | `changed` | The signature is valid, and a file was changed, added or removed since. Each is listed |
+| `NOT VALID` | `invalid` | The signature file is damaged, altered, or not made by the key it names |
+| `UNKNOWN SIGNER` | `unknown_signer` | Signed by a key that is not in your key store. Nothing can be said until you have it (`zernel pqc import`) |
+| `NOT SIGNED` | `unsigned` | There is no signature |
+| `NOT CHECKED` | `unavailable` | The OpenSSL of this system has no ML-DSA (before 3.5) |
+
+For `valid` and `changed`, the origin shown is the one the signature
+covers. Otherwise it is the note made on this machine when the model was
+saved, and is labelled as not signed.
+
+What a valid signature shows is that these are the files, and this is
+the account of their origin, that the holder of the key signed. It does
+not show that the account is true: the origin is what the signer's
+`zernel` wrote down. It does not show that the model is good or safe to
+load.
 
 ### `zernel model list`
 
-List all registered models.
+List the saved models, with the key each signature names. The list
+checks no signature: `zernel model verify` does.
 
 ```bash
 zernel model list
@@ -250,8 +328,52 @@ numbers JSON can hold (NaN, infinity) are left out.
 | `series` | The history, thinned to `--points`: `{"t": 12.4, "values": {"loss": 1.93, "step": 40.0}}`, where `t` is seconds since the run started |
 
 `model list --json` gives `models`, each with `name`, `tag`, `version`,
-`size_bytes`, `saved_at`, `git_commit`, `source_path` and `path` (the
-folder the checkpoint was copied to).
+`size_bytes`, `saved_at`, `git_commit`, `source_path`, `path` (the
+folder the checkpoint was copied to), `origin` (see below, or `null` for
+a model saved before origins were noted) and `signature`. `signature` is
+`null` for a model without one, and otherwise says who the signature
+names, unchecked: `algorithm`, `key_id`, `key_name` (the name of that
+key in your key store, or `null`) and `own_key`. Beside `models`,
+`signing` says whether this system can sign (`available`) and with which
+keys of your own (`keys`).
+
+An origin:
+
+```json
+{
+  "tool": "zernel 0.1.0",
+  "model": "starter:v1",
+  "saved_at": "2026-11-12T02:41:10Z",
+  "run": {
+    "id": "exp-20261112-024050-27430058",
+    "name": "train",
+    "link": "found",
+    "state": "Done",
+    "started_at": "2026-11-12T02:40:50Z",
+    "finished_at": "2026-11-12T02:41:03Z",
+    "duration_secs": 12.6,
+    "script": "train.py",
+    "script_sha256": "702739f2...",
+    "git_commit": "abc1234",
+    "git_dirty": false,
+    "settings": { "epochs": 30, "lr": 0.02 },
+    "metrics": { "accuracy": 0.912, "loss": 0.1707 }
+  }
+}
+```
+
+`run` is left out when no run is named. `link` is `found` when `zernel`
+tied the run to the model itself, and `named` when `--run` did.
+
+`model verify --json` gives `model`, `path`, `state` (the table under
+`zernel model verify`), `message` (the finding in a sentence),
+`problems` (for `changed`: what differs), `signature` (as in the list,
+and for a signature that was checked also `signed_at` and `files`),
+`origin`, `origin_signed` (true when the origin is the one the signature
+covers) and `run_known_here` (whether the run the origin names is among
+the runs recorded on this machine, or `null` when it names none). The
+exit code is 1 for every state but `valid`, and the JSON is printed all
+the same.
 
 ### `zernel model deploy <name:tag>`
 
@@ -824,6 +946,8 @@ jq -r .signature model.zernel-sig | base64 -d > manifest.sig
 openssl pkeyutl -verify -pubin -inkey their.pub.pem -in manifest.json -sigfile manifest.sig
 jq -r '.entries[] | .hash + "  model/" + .path' manifest.json | sha256sum -c -
 ```
+
+The signature of a saved model (`zernel model save`, `zernel model sign`) is the same file with one more field in the manifest: `origin`, the account of where the model came from. It is inside what is signed, and `jq .origin manifest.json` shows it. A manifest without it is a plain file or folder. Versions of Zernel from before origins skip the field and check the files as before.
 
 ### Encryption
 

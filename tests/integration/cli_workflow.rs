@@ -341,6 +341,176 @@ fn model_list_json_is_an_empty_list_before_any_save() {
 }
 
 #[test]
+fn a_model_is_saved_with_its_run_then_signed_and_checked() {
+    if !python_is_here() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    std::fs::write(
+        home.join("train.py"),
+        "import pathlib\nprint('epoch: 1 loss: 0.5')\npathlib.Path('out').mkdir(exist_ok=True)\npathlib.Path('out/model.bin').write_bytes(b'weights')\n",
+    )
+    .unwrap();
+    let run = zernel_at(home, &["run", "train.py", "--lr", "0.1"]);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+
+    // No key yet: saved with its origin, not signed, and said so.
+    let save = zernel_at(
+        home,
+        &[
+            "model",
+            "save",
+            "out/model.bin",
+            "--name",
+            "m",
+            "--tag",
+            "v1",
+        ],
+    );
+    let said = String::from_utf8_lossy(&save.stdout).to_string();
+    assert!(
+        save.status.success(),
+        "{}",
+        String::from_utf8_lossy(&save.stderr)
+    );
+    assert!(said.contains("Run:     exp-"), "{said}");
+    assert!(said.contains("Signed:  no"), "{said}");
+
+    let check = zernel_at(home, &["model", "verify", "m:v1", "--json"]);
+    assert!(!check.status.success(), "an unsigned model does not pass");
+    let report = json_of(&check);
+    assert_eq!(report["schema"], 1);
+    assert_eq!(report["state"], "unsigned");
+    assert_eq!(report["origin_signed"], false);
+    assert_eq!(report["run_known_here"], true);
+    let run_origin = &report["origin"]["run"];
+    assert_eq!(run_origin["link"], "found");
+    assert_eq!(run_origin["script"], "train.py");
+    assert_eq!(run_origin["settings"]["lr"], 0.1);
+    assert_eq!(run_origin["metrics"]["loss"], 0.5);
+    assert_eq!(run_origin["script_sha256"].as_str().unwrap().len(), 64);
+    assert!(
+        !report["origin"]
+            .to_string()
+            .contains(&home.display().to_string()),
+        "the origin does not carry the home folder: {report}"
+    );
+
+    // A run that is named and not there is refused before anything is saved.
+    let refused = zernel_at(
+        home,
+        &[
+            "model",
+            "save",
+            "out/model.bin",
+            "--name",
+            "m",
+            "--tag",
+            "v9",
+            "--run",
+            "exp-20260101-000000-00000000",
+        ],
+    );
+    assert!(!refused.status.success());
+    assert!(!home.join(".zernel/models/m/v9").exists());
+
+    // The rest needs ML-DSA, which an OpenSSL before 3.5 does not have.
+    if !zernel_at(home, &["pqc", "keygen"]).status.success() {
+        eprintln!("skipped: this OpenSSL has no ML-DSA");
+        return;
+    }
+    let sign = zernel_at(home, &["model", "sign", "m:v1"]);
+    assert!(
+        sign.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sign.stderr)
+    );
+    let check = zernel_at(home, &["model", "verify", "m:v1", "--json"]);
+    assert!(check.status.success());
+    let report = json_of(&check);
+    assert_eq!(report["state"], "valid");
+    assert_eq!(report["origin_signed"], true);
+    assert_eq!(report["signature"]["key_name"], "default");
+    assert_eq!(report["signature"]["own_key"], true);
+    assert_eq!(report["signature"]["algorithm"], "ML-DSA-65");
+    assert_eq!(report["origin"]["run"]["metrics"]["loss"], 0.5);
+
+    let list = json_of(&zernel_at(home, &["model", "list", "--json"]));
+    assert_eq!(list["signing"]["available"], true);
+    assert_eq!(list["signing"]["keys"][0], "default");
+    assert_eq!(list["models"][0]["signature"]["key_name"], "default");
+    assert_eq!(
+        list["models"][0]["origin"]["run"]["id"],
+        report["origin"]["run"]["id"]
+    );
+
+    // A file changed after signing.
+    let kept = home.join(".zernel/models/m/v1/model.bin");
+    std::fs::write(&kept, b"other weights").unwrap();
+    let check = zernel_at(home, &["model", "verify", "m:v1", "--json"]);
+    assert!(!check.status.success());
+    let report = json_of(&check);
+    assert_eq!(report["state"], "changed");
+    assert_eq!(report["problems"][0], "changed: model.bin");
+    let text = zernel_at(home, &["model", "verify", "m:v1"]);
+    assert!(!text.status.success());
+    assert!(String::from_utf8_lossy(&text.stdout).starts_with("CHANGED: m:v1"));
+
+    // Its origin describes the files that were saved. Signing it over
+    // these other files is refused.
+    let again = zernel_at(home, &["model", "sign", "m:v1"]);
+    assert!(!again.status.success());
+    assert!(
+        String::from_utf8_lossy(&again.stderr).contains("not the ones that were saved"),
+        "{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+
+    // Saving under the same name and tag puts the new files in the place
+    // of the old ones, none left over, and signs: there is a key now.
+    std::fs::create_dir_all(home.join("second")).unwrap();
+    std::fs::write(home.join("second/weights.safetensors"), b"new").unwrap();
+    let save = zernel_at(
+        home,
+        &["model", "save", "second", "--name", "m", "--tag", "v1"],
+    );
+    let said = String::from_utf8_lossy(&save.stdout).to_string();
+    assert!(save.status.success());
+    assert!(said.contains("Signed:  key 'default'"), "{said}");
+    assert!(said.contains("Run:     none found"), "{said}");
+    assert!(!kept.exists(), "the file of the model saved before is gone");
+    let check = zernel_at(home, &["model", "verify", "m:v1", "--json"]);
+    assert!(check.status.success());
+    let report = json_of(&check);
+    assert_eq!(report["state"], "valid");
+    assert!(report["origin"].get("run").is_none());
+    assert!(report["run_known_here"].is_null());
+
+    // The folder a model is kept in cannot be saved onto itself.
+    let onto_itself = zernel_at(
+        home,
+        &[
+            "model",
+            "save",
+            ".zernel/models/m/v1",
+            "--name",
+            "m",
+            "--tag",
+            "v1",
+        ],
+    );
+    assert!(!onto_itself.status.success());
+    assert!(home
+        .join(".zernel/models/m/v1/weights.safetensors")
+        .exists());
+}
+
+#[test]
 fn a_run_leaves_a_record_with_settings_history_and_log() {
     if !python_is_here() {
         return;

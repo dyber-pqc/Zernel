@@ -15,6 +15,11 @@
 //! Paths in the manifest are relative to what was signed, so the result
 //! does not depend on where the folder is or how its path was typed.
 //!
+//! A manifest can carry an `origin`: a statement of where the content
+//! came from, such as the training run of a model. It is signed with the
+//! rest, so it cannot be changed afterwards. It is what the signer says,
+//! and a signature does not make it true.
+//!
 //! Checking needs only the signer's public key. It can be done without
 //! Zernel: decode the two base64 fields into files and run
 //! `openssl pkeyutl -verify -pubin -inkey NAME.pub.pem -in manifest
@@ -49,6 +54,10 @@ pub struct Manifest {
     pub root: String,
     pub signed_at: String,
     pub entries: Vec<Entry>,
+    /// Where the content came from, as the signer states it. Left out for
+    /// a plain file or folder. Readers from before it existed skip it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -68,6 +77,20 @@ pub struct Verified {
     pub algorithm: String,
     pub signed_at: String,
     pub files: usize,
+    /// The signer's statement of where the content came from, if any.
+    pub origin: Option<serde_json::Value>,
+}
+
+/// What a check found when the signature itself is valid.
+#[derive(Debug)]
+pub enum Outcome {
+    /// The content is what was signed.
+    Same(Verified),
+    /// The signature is valid, and the content is not what was signed.
+    Different {
+        signed: Verified,
+        problems: Vec<String>,
+    },
 }
 
 /// Where the signature of `path` is kept.
@@ -175,10 +198,65 @@ pub fn entries_of(path: &Path, hash: Hash) -> Result<(String, Vec<Entry>)> {
     Ok(("directory".into(), entries))
 }
 
+/// What a file or folder holds, hashed: the part of a manifest that does
+/// not depend on when or by whom it is signed.
+pub struct Content {
+    hash: Hash,
+    root: String,
+    entries: Vec<Entry>,
+}
+
+impl Content {
+    pub fn read(path: &Path, hash: Hash) -> Result<Content> {
+        let (root, entries) = entries_of(path, hash)?;
+        Ok(Content {
+            hash,
+            root,
+            entries,
+        })
+    }
+
+    /// One hash for all of it. The same files under the same names give
+    /// the same digest, whatever folder they are in.
+    pub fn digest(&self) -> Result<String> {
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "hash": self.hash.name(),
+            "root": self.root,
+            "entries": self.entries,
+        }))?;
+        Ok(ossl::hex(&ossl::hash(Hash::Sha256, &bytes)?))
+    }
+}
+
 /// Sign `path` and write `PATH.zernel-sig`. Returns the signature file's
 /// path and the number of files covered.
 pub fn sign(path: &Path, keys: &PrivateKeys) -> Result<(PathBuf, usize)> {
-    let (root, entries) = entries_of(path, keys.level.hash)?;
+    sign_with(path, keys, None)
+}
+
+/// As `sign`, with a statement of where the content came from inside
+/// what is signed.
+pub fn sign_with(
+    path: &Path,
+    keys: &PrivateKeys,
+    origin: Option<serde_json::Value>,
+) -> Result<(PathBuf, usize)> {
+    sign_content(path, keys, origin, None)
+}
+
+/// As `sign_with`, for a caller that has hashed the content already, so
+/// that a large model is not read twice. Content hashed with another
+/// hash than the key's level uses is read again.
+pub fn sign_content(
+    path: &Path,
+    keys: &PrivateKeys,
+    origin: Option<serde_json::Value>,
+    content: Option<Content>,
+) -> Result<(PathBuf, usize)> {
+    let Content { root, entries, .. } = match content {
+        Some(content) if content.hash == keys.level.hash => content,
+        _ => Content::read(path, keys.level.hash)?,
+    };
     let count = entries.len();
     let manifest = Manifest {
         kind: "zernel-manifest".into(),
@@ -187,6 +265,7 @@ pub fn sign(path: &Path, keys: &PrivateKeys) -> Result<(PathBuf, usize)> {
         root,
         signed_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         entries,
+        origin,
     };
     let manifest_bytes = serde_json::to_vec(&manifest)?;
     let signature = ossl::sign(&keys.sign, &manifest_bytes)?;
@@ -207,6 +286,13 @@ pub fn sign(path: &Path, keys: &PrivateKeys) -> Result<(PathBuf, usize)> {
 /// The key id a signature file names, so the caller can find the key.
 pub fn signer_of(path: &Path) -> Result<String> {
     Ok(read_signature(path)?.key_id)
+}
+
+/// The key id and the algorithm the signature of `path` names. Nothing
+/// is checked: this only reads what the file says about itself.
+pub fn named_in(path: &Path) -> Result<(String, String)> {
+    let file = read_signature(path)?;
+    Ok((file.key_id, file.algorithm))
 }
 
 fn read_signature(path: &Path) -> Result<SignatureFile> {
@@ -249,6 +335,27 @@ fn level_for(algorithm: &str) -> Option<Level> {
 /// signer, a signature that does not verify, a changed, missing or added
 /// file.
 pub fn verify(path: &Path, signer: &PublicKeys) -> Result<Verified> {
+    match check(path, signer)? {
+        Outcome::Same(verified) => Ok(verified),
+        Outcome::Different { problems, .. } => {
+            let shown: Vec<&str> = problems.iter().take(10).map(String::as_str).collect();
+            let more = if problems.len() > shown.len() {
+                format!(" (and {} more)", problems.len() - shown.len())
+            } else {
+                String::new()
+            };
+            bail!(
+                "the signature is valid, but the content is NOT what was signed: {}{more}",
+                shown.join("; ")
+            )
+        }
+    }
+}
+
+/// As `verify`, for a caller that wants to tell a valid signature over
+/// changed content from every other failure. An error still means that
+/// the signature itself could not be relied on.
+pub fn check(path: &Path, signer: &PublicKeys) -> Result<Outcome> {
     let file = read_signature(path)?;
     let level = level_for(&file.algorithm).ok_or_else(|| {
         anyhow!(
@@ -294,13 +401,13 @@ pub fn verify(path: &Path, signer: &PublicKeys) -> Result<Verified> {
             manifest.root
         ));
     }
-    let signed: BTreeMap<&str, &Entry> = manifest
+    let listed: BTreeMap<&str, &Entry> = manifest
         .entries
         .iter()
         .map(|e| (e.path.as_str(), e))
         .collect();
     let present: BTreeMap<&str, &Entry> = current.iter().map(|e| (e.path.as_str(), e)).collect();
-    for (name, entry) in &signed {
+    for (name, entry) in &listed {
         match present.get(name) {
             None => problems.push(format!("missing: {name}")),
             Some(now)
@@ -313,28 +420,22 @@ pub fn verify(path: &Path, signer: &PublicKeys) -> Result<Verified> {
         }
     }
     for name in present.keys() {
-        if !signed.contains_key(name) {
+        if !listed.contains_key(name) {
             problems.push(format!("added after signing: {name}"));
         }
     }
-    if !problems.is_empty() {
-        let shown: Vec<&str> = problems.iter().take(10).map(String::as_str).collect();
-        let more = if problems.len() > shown.len() {
-            format!(" (and {} more)", problems.len() - shown.len())
-        } else {
-            String::new()
-        };
-        bail!(
-            "the signature is valid, but the content is NOT what was signed: {}{more}",
-            shown.join("; ")
-        );
-    }
-    Ok(Verified {
+    let signed = Verified {
         key_id: file.key_id,
         algorithm: file.algorithm,
-        signed_at: manifest.signed_at,
+        signed_at: manifest.signed_at.clone(),
         files: manifest.entries.len(),
-    })
+        origin: manifest.origin.clone(),
+    };
+    if problems.is_empty() {
+        Ok(Outcome::Same(signed))
+    } else {
+        Ok(Outcome::Different { signed, problems })
+    }
 }
 
 #[cfg(test)]
@@ -509,6 +610,108 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("is not signed"));
+    }
+
+    #[test]
+    fn an_origin_is_signed_with_the_files() {
+        if !ossl::post_quantum_available() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = model_dir(tmp.path());
+        let keys = PrivateKeys::generate(LEVEL_3).unwrap();
+        let public = keys.public().unwrap();
+        let origin = serde_json::json!({"run": {"id": "exp-1", "metrics": {"loss": 0.25}}});
+        let (sig_path, _) = sign_with(&dir, &keys, Some(origin.clone())).unwrap();
+        assert_eq!(verify(&dir, &public).unwrap().origin, Some(origin.clone()));
+
+        // Changed content: the origin that was signed is still reported.
+        write(&dir.join("config.json"), b"{}");
+        match check(&dir, &public).unwrap() {
+            Outcome::Different { signed, problems } => {
+                assert_eq!(signed.origin, Some(origin));
+                assert_eq!(problems, ["changed: config.json"]);
+            }
+            Outcome::Same(_) => panic!("a changed file was not noticed"),
+        }
+        write(&dir.join("config.json"), b"{\"layers\": 80}");
+        verify(&dir, &public).unwrap();
+
+        // Another origin written into the signature file is not accepted.
+        let parsed: SignatureFile =
+            serde_json::from_str(&std::fs::read_to_string(&sig_path).unwrap()).unwrap();
+        let mut manifest: Manifest =
+            serde_json::from_slice(&B64.decode(&parsed.manifest).unwrap()).unwrap();
+        manifest.origin = Some(serde_json::json!({"run": {"id": "exp-2"}}));
+        let forged = SignatureFile {
+            manifest: B64.encode(serde_json::to_vec(&manifest).unwrap()),
+            ..parsed
+        };
+        std::fs::write(&sig_path, serde_json::to_string(&forged).unwrap()).unwrap();
+        let error = check(&dir, &public).unwrap_err().to_string();
+        assert!(error.contains("NOT valid"), "{error}");
+    }
+
+    #[test]
+    fn content_has_one_digest_wherever_it_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = model_dir(tmp.path());
+        let digest = Content::read(&dir, Hash::Sha256).unwrap().digest().unwrap();
+        assert_eq!(digest.len(), 64);
+        let moved = tmp.path().join("elsewhere");
+        std::fs::rename(&dir, &moved).unwrap();
+        assert_eq!(
+            Content::read(&moved, Hash::Sha256)
+                .unwrap()
+                .digest()
+                .unwrap(),
+            digest
+        );
+        write(&moved.join("weights/part-1.bin"), &[2u8, 2, 3]);
+        assert_ne!(
+            Content::read(&moved, Hash::Sha256)
+                .unwrap()
+                .digest()
+                .unwrap(),
+            digest
+        );
+    }
+
+    #[test]
+    fn content_hashed_before_is_signed_without_reading_again() {
+        if !ossl::post_quantum_available() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = model_dir(tmp.path());
+        for level in [LEVEL_3, LEVEL_5] {
+            let keys = PrivateKeys::generate(level).unwrap();
+            // Hashed with SHA-256: what level 3 uses, and not level 5.
+            let content = Content::read(&dir, Hash::Sha256).unwrap();
+            let (_, files) = sign_content(&dir, &keys, None, Some(content)).unwrap();
+            assert_eq!(files, 4);
+            verify(&dir, &keys.public().unwrap()).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_signature_without_an_origin_reads_as_before() {
+        if !ossl::post_quantum_available() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("model.bin");
+        write(&file, b"weights");
+        let keys = PrivateKeys::generate(LEVEL_3).unwrap();
+        let (sig_path, _) = sign(&file, &keys).unwrap();
+        let parsed: SignatureFile =
+            serde_json::from_str(&std::fs::read_to_string(sig_path).unwrap()).unwrap();
+        let manifest = String::from_utf8(B64.decode(&parsed.manifest).unwrap()).unwrap();
+        assert!(!manifest.contains("origin"), "{manifest}");
+        assert!(verify(&file, &keys.public().unwrap())
+            .unwrap()
+            .origin
+            .is_none());
     }
 
     #[test]

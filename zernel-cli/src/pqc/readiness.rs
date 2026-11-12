@@ -416,9 +416,20 @@ pub struct Signed {
     pub changed: usize,
 }
 
-/// The models `zernel model save` has stored under `dir`, as (label,
-/// folder). The same reading of `registry.json` as the scan's.
-fn saved_models(dir: &Path) -> Vec<(String, PathBuf)> {
+/// A model `zernel model save` has stored.
+#[derive(Debug, PartialEq)]
+struct Saved {
+    label: String,
+    folder: PathBuf,
+    /// The origin noted when it was saved.
+    origin: Option<serde_json::Value>,
+    /// The digest of the files as they were saved.
+    content_sha256: Option<String>,
+}
+
+/// The models `zernel model save` has stored under `dir`. The same
+/// reading of `registry.json` as the scan's.
+fn saved_models(dir: &Path) -> Vec<Saved> {
     let Ok(text) = std::fs::read_to_string(dir.join("registry.json")) else {
         return Vec::new();
     };
@@ -430,7 +441,12 @@ fn saved_models(dir: &Path) -> Vec<(String, PathBuf)> {
             let plain = |part: &str| {
                 !part.is_empty() && !part.contains(['/', '\\']) && !part.starts_with('.')
             };
-            (plain(name) && plain(tag)).then(|| (format!("{name}:{tag}"), dir.join(name).join(tag)))
+            (plain(name) && plain(tag)).then(|| Saved {
+                label: format!("{name}:{tag}"),
+                folder: dir.join(name).join(tag),
+                origin: entry.get("origin").filter(|o| o.is_object()).cloned(),
+                content_sha256: entry["content_sha256"].as_str().map(str::to_string),
+            })
         })
         .collect()
 }
@@ -448,7 +464,7 @@ pub fn sign_models(store: &Store, key: &str, remove: bool, models: &Path) -> Res
     }
     if remove {
         let mine = store.load_public(key)?.sign_id()?;
-        for (label, folder) in saved {
+        for Saved { label, folder, .. } in saved {
             match sign::signer_of(&folder) {
                 Ok(signer) if signer == mine => {
                     std::fs::remove_file(sign::signature_path(&folder))?;
@@ -464,7 +480,13 @@ pub fn sign_models(store: &Store, key: &str, remove: bool, models: &Path) -> Res
         return Ok(done);
     }
     let private = store.load_private(key)?;
-    for (label, folder) in saved {
+    for model in saved {
+        let Saved {
+            label,
+            folder,
+            origin,
+            content_sha256,
+        } = model;
         if !folder.is_dir() {
             done.lines
                 .push(format!("{label}: its folder is missing, skipped"));
@@ -472,7 +494,18 @@ pub fn sign_models(store: &Store, key: &str, remove: bool, models: &Path) -> Res
             done.lines
                 .push(format!("{label}: already signed, left alone"));
         } else {
-            let (_, files) = sign::sign(&folder, &private)?;
+            let content = sign::Content::read(&folder, crate::pqc::ossl::Hash::Sha256)?;
+            if content_sha256.is_some_and(|saved| content.digest().ok().as_ref() != Some(&saved)) {
+                // The origin describes the files as they were saved, and
+                // these are others.
+                done.lines.push(format!(
+                    "{label}: its files are not the ones that were saved, skipped. Save it again."
+                ));
+                continue;
+            }
+            // The origin goes inside what is signed, as it does when
+            // `zernel model save` signs.
+            let (_, files) = sign::sign_content(&folder, &private, origin, Some(content))?;
             done.changed += 1;
             done.lines.push(format!("{label}: signed, {files} files"));
         }
@@ -497,14 +530,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("registry.json"),
-            r#"[{"name":"llama","tag":"v1"},{"name":"../../etc","tag":"x"},{"name":"a","tag":".."},{"name":"b"}]"#,
+            r#"[{"name":"llama","tag":"v1","origin":{"run":{"id":"exp-1"}}},{"name":"../../etc","tag":"x"},{"name":"a","tag":".."},{"name":"b"}]"#,
         )
         .unwrap();
         let saved = saved_models(dir.path());
         assert_eq!(saved.len(), 1);
         assert_eq!(
             saved[0],
-            ("llama:v1".to_string(), dir.path().join("llama").join("v1"))
+            Saved {
+                label: "llama:v1".to_string(),
+                folder: dir.path().join("llama").join("v1"),
+                origin: Some(serde_json::json!({"run": {"id": "exp-1"}})),
+                content_sha256: None,
+            }
         );
     }
 

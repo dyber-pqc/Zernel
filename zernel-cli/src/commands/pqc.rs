@@ -148,7 +148,7 @@ pub enum PqcCommands {
 }
 
 /// The key store: `~/.zernel/pqc`, or `ZERNEL_PQC_DIR` if that is set.
-fn store() -> Store {
+pub(crate) fn store() -> Store {
     match std::env::var_os("ZERNEL_PQC_DIR") {
         Some(dir) if !dir.is_empty() => Store::at(PathBuf::from(dir)),
         _ => Store::at(Store::default_dir()),
@@ -513,7 +513,7 @@ fn sign_models(key: &str, remove: bool) -> Result<()> {
     } else {
         println!("Models signed with key '{key}': {}", done.changed);
         if done.changed > 0 {
-            println!("To check one: zernel pqc verify ~/.zernel/models/<name>/<tag>");
+            println!("To check one: zernel model verify <name>:<tag>");
         }
     }
     Ok(())

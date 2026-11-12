@@ -2,7 +2,7 @@
 
 use crate::experiments::store::{Experiment, ExperimentStatus, ExperimentStore};
 use crate::experiments::tracker::{self, MetricExtractor};
-use crate::experiments::{params, process, series};
+use crate::experiments::{context, params, process, series};
 use anyhow::{Context, Result};
 use chrono::Utc;
 use std::collections::HashMap;
@@ -53,6 +53,12 @@ pub async fn run(script: &str, args: &[String]) -> Result<()> {
     std::fs::create_dir_all(&run_dir)
         .with_context(|| format!("cannot create {}", run_dir.display()))?;
     process::mark(&run_dir).with_context(|| format!("cannot write to {}", run_dir.display()))?;
+    // Which folder this is and what the script is, byte for byte, for
+    // whoever later asks which run wrote a checkpoint. A run goes ahead
+    // without it.
+    if let Ok(cwd) = std::env::current_dir() {
+        let _ = context::write(&run_dir, &context::capture(script, &cwd));
+    }
 
     let experiment = Experiment {
         id: exp_id.clone(),

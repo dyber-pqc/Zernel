@@ -1,11 +1,20 @@
 // Copyright (C) 2026 Dyber, Inc. — Proprietary
 
+use super::model_origin::{self, KnownKey, Origin, RunOrigin, Signing};
+use crate::experiments::store::ExperimentStore;
+use crate::experiments::{context, process, tracker};
+use crate::pqc::{keys, ossl, sign};
 use crate::validation;
-use anyhow::{Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use chrono::Utc;
 use clap::Subcommand;
 use serde::{Deserialize, Serialize};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+
+/// How many of the newest runs are looked at for the one that wrote a
+/// checkpoint.
+const RUNS_LOOKED_AT: usize = 500;
 
 #[derive(Subcommand)]
 pub enum ModelCommands {
@@ -19,9 +28,40 @@ pub enum ModelCommands {
         /// Tag (e.g., production, staging)
         #[arg(long)]
         tag: Option<String>,
+        /// The run that wrote it. Without this, the run is looked for
+        #[arg(long, value_name = "ID")]
+        run: Option<String>,
+        /// Name of the key to sign with. Without this, the key `default` where there is one
+        #[arg(long)]
+        key: Option<String>,
+        /// Save without a signature
+        #[arg(long, conflicts_with = "key")]
+        no_sign: bool,
     },
     /// List models in the registry
     List {
+        /// Print JSON for other programs to read
+        #[arg(long)]
+        json: bool,
+    },
+    /// Sign a saved model with ML-DSA, its origin inside what is signed
+    Sign {
+        /// Model name:tag
+        model: String,
+        /// Name of the key to sign with
+        #[arg(long, default_value = "default")]
+        key: String,
+        /// Put this signature in the place of one another key made
+        #[arg(long)]
+        replace: bool,
+    },
+    /// Check the signature of a saved model. Fails unless it is valid
+    Verify {
+        /// Model name:tag
+        model: String,
+        /// The signer's public key file. Without it, the key store is searched
+        #[arg(long = "pub", value_name = "FILE")]
+        public: Option<PathBuf>,
         /// Print JSON for other programs to read
         #[arg(long)]
         json: bool,
@@ -57,6 +97,15 @@ struct ModelEntry {
     saved_at: String,
     git_commit: Option<String>,
     size_bytes: u64,
+    /// Where it came from, as noted when it was saved. Models saved
+    /// before this was noted have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<Origin>,
+    /// One hash of the files as they were saved (`sign::Content::digest`).
+    /// The origin describes those files and no others, so a model is
+    /// signed with its origin only while it still has this digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    content_sha256: Option<String>,
 }
 
 fn registry_dir() -> PathBuf {
@@ -124,9 +173,142 @@ fn format_size(bytes: u64) -> String {
     }
 }
 
+/// The run that wrote `source`: the one named, or the one found.
+///
+/// The number says how many runs fit when more than one did and none
+/// could be chosen.
+fn run_of(source: &Path, named: Option<&str>) -> Result<(Option<RunOrigin>, usize)> {
+    let folder_of = |id: &str| tracker::experiment_dir(id);
+    if let Some(id) = named {
+        if !tracker::is_experiment_id(id) {
+            bail!("'{id}' is not the id of a run. List them with: zernel exp list");
+        }
+        let store = ExperimentStore::open(&tracker::experiments_db_path())?;
+        let exp = store.get(id)?.ok_or_else(|| {
+            anyhow!("there is no run {id} in your records. List them with: zernel exp list")
+        })?;
+        let dir = folder_of(&exp.id);
+        return Ok((
+            Some(RunOrigin::of(
+                &exp,
+                &dir,
+                context::read(&dir).as_ref(),
+                "named",
+            )),
+            0,
+        ));
+    }
+    // Records that cannot be read mean no run is named, not that the
+    // model cannot be saved.
+    let Ok(store) = ExperimentStore::open(&tracker::experiments_db_path()) else {
+        return Ok((None, 0));
+    };
+    let runs = store.list(RUNS_LOOKED_AT).unwrap_or_default();
+    let found = model_origin::find_run(
+        source,
+        &runs,
+        |exp| context::read(&folder_of(&exp.id)),
+        |exp| process::alive(&folder_of(&exp.id)),
+        Utc::now(),
+    );
+    Ok(match found {
+        model_origin::Found::One(exp, context) => (
+            Some(RunOrigin::of(
+                exp,
+                &folder_of(&exp.id),
+                Some(&context),
+                "found",
+            )),
+            0,
+        ),
+        model_origin::Found::None => (None, 0),
+        model_origin::Found::Several(count) => (None, count),
+    })
+}
+
+/// The entry of `model` (name:tag, the tag `latest` when none is given)
+/// and the folder its files are in.
+fn saved(model: &str) -> Result<(ModelEntry, PathBuf)> {
+    let (name, tag) = model.split_once(':').unwrap_or((model, "latest"));
+    validation::validate_name(name)?;
+    validation::validate_tag(tag)?;
+    let entry = load_registry()
+        .into_iter()
+        .find(|e| e.name == name && e.tag == tag)
+        .ok_or_else(|| {
+            anyhow!("there is no saved model {name}:{tag}. List them with: zernel model list")
+        })?;
+    Ok((entry, registry_dir().join(name).join(tag)))
+}
+
+/// What `zernel model verify` prints.
+fn print_report(report: &model_origin::Report) {
+    let verdict = match report.state {
+        "valid" => "VALID",
+        "changed" => "CHANGED",
+        "invalid" => "NOT VALID",
+        "unknown_signer" => "UNKNOWN SIGNER",
+        "unsigned" => "NOT SIGNED",
+        _ => "NOT CHECKED",
+    };
+    println!("{verdict}: {}", report.model);
+    println!("  {}", report.message);
+    for problem in report.problems.iter().take(20) {
+        println!("    {problem}");
+    }
+    if report.problems.len() > 20 {
+        println!("    and {} more", report.problems.len() - 20);
+    }
+    if let Some(signature) = &report.signature {
+        let who = match &signature.key_name {
+            Some(name) if signature.own_key => format!("key '{name}', a key of your own"),
+            Some(name) => format!("key '{name}'"),
+            None => "a key that is not in your key store".to_string(),
+        };
+        println!(
+            "  Signed by: {who} ({}, id {})",
+            signature.algorithm,
+            keys::short(&signature.key_id)
+        );
+        if let Some(signed_at) = &signature.signed_at {
+            println!("  Signed at: {signed_at} (as stated by the signer)");
+        }
+        if let Some(files) = signature.files {
+            println!("  Files:     {files}");
+        }
+    }
+    println!("  Folder:    {}", report.path);
+    match &report.origin {
+        Some(origin) => {
+            if report.origin_signed {
+                println!("  Origin, as stated by the signer:");
+            } else {
+                println!("  Origin, as noted on this machine when it was saved (not signed):");
+            }
+            for line in model_origin::origin_lines(origin, report.run_known_here) {
+                println!("    {line}");
+            }
+        }
+        None if report.origin_signed => {
+            println!("  Origin: the signature states none. It covers the files only.");
+        }
+        None => {}
+    }
+    if report.state == "unsigned" {
+        println!("  Sign it with: zernel model sign {}", report.model);
+    }
+}
+
 pub async fn run(cmd: ModelCommands) -> Result<()> {
     match cmd {
-        ModelCommands::Save { path, name, tag } => {
+        ModelCommands::Save {
+            path,
+            name,
+            tag,
+            run,
+            key,
+            no_sign,
+        } => {
             let source = Path::new(&path);
             if !source.exists() {
                 anyhow::bail!("path does not exist: {path}");
@@ -157,20 +339,69 @@ pub async fn run(cmd: ModelCommands) -> Result<()> {
                 });
 
             let size = dir_size(source);
+            let label = format!("{model_name}:{model_tag}");
 
-            // Copy checkpoint to registry
+            // Settled before anything is written: a key that was asked
+            // for and cannot be used must not leave a model saved without
+            // the signature its owner expects.
+            let key_store = super::pqc::store();
+            let signing = model_origin::signing_for(&key_store, key.as_deref(), no_sign)?;
+            let (run_origin, runs_fitting) = run_of(source, run.as_deref())?;
+
             let dest = registry_dir().join(&model_name).join(&model_tag);
-            std::fs::create_dir_all(&dest)?;
-
-            if source.is_file() {
-                let fname = source
-                    .file_name()
-                    .ok_or_else(|| anyhow::anyhow!("source path has no filename"))?;
-                std::fs::copy(source, dest.join(fname))
-                    .with_context(|| format!("failed to copy {path}"))?;
-            } else {
-                copy_dir_recursive(source, &dest)?;
+            if let (Ok(from), Ok(to)) =
+                (std::fs::canonicalize(source), std::fs::canonicalize(&dest))
+            {
+                if from.starts_with(&to) || to.starts_with(&from) {
+                    bail!("{path} is where {label} is kept. Save from the folder your training wrote to.");
+                }
             }
+
+            // Copied to the side first, then put in place: what was saved
+            // under this name and tag before stays whole until the new
+            // copy is complete, and none of its files is left among the
+            // new ones. Its signature goes with it: it was for those files.
+            let staging =
+                dest.with_file_name(format!(".{model_tag}.saving-{}", std::process::id()));
+            if staging.exists() {
+                std::fs::remove_dir_all(&staging)?;
+            }
+            std::fs::create_dir_all(&staging)?;
+            let copied = if source.is_file() {
+                source
+                    .file_name()
+                    .ok_or_else(|| anyhow!("source path has no filename"))
+                    .and_then(|fname| {
+                        std::fs::copy(source, staging.join(fname))
+                            .map(|_| ())
+                            .with_context(|| format!("failed to copy {path}"))
+                    })
+            } else {
+                copy_dir_recursive(source, &staging)
+            };
+            if let Err(error) = copied {
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(error);
+            }
+            if dest.exists() {
+                std::fs::remove_dir_all(&dest)
+                    .with_context(|| format!("could not replace {}", dest.display()))?;
+            }
+            let _ = std::fs::remove_file(sign::signature_path(&dest));
+            std::fs::rename(&staging, &dest)
+                .with_context(|| format!("could not write {}", dest.display()))?;
+
+            // Read once: for the digest that is kept, and for the signature.
+            let content = sign::Content::read(&dest, ossl::Hash::Sha256)?;
+            let content_sha256 = content.digest()?;
+
+            let saved_at = Utc::now();
+            let origin = Origin {
+                tool: format!("zernel {}", env!("CARGO_PKG_VERSION")),
+                model: label.clone(),
+                saved_at: saved_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+                run: run_origin,
+            };
 
             let mut registry = load_registry();
             // Remove old entry with same name:tag
@@ -186,22 +417,71 @@ pub async fn run(cmd: ModelCommands) -> Result<()> {
                 version: version.clone(),
                 tag: model_tag.clone(),
                 source_path: path.clone(),
-                saved_at: Utc::now().to_rfc3339(),
+                saved_at: saved_at.to_rfc3339(),
                 git_commit,
                 size_bytes: size,
+                origin: Some(origin.clone()),
+                content_sha256: Some(content_sha256),
             });
 
             save_registry(&registry)?;
 
-            println!("Saved model: {model_name}:{model_tag}");
+            println!("Saved model: {label}");
             println!("  Version: {version}");
             println!("  Size:    {}", format_size(size));
             println!("  Path:    {}", dest.display());
+            match &origin.run {
+                Some(run) if run.link == "named" => {
+                    println!("  Run:     {}, as you named it", run.id)
+                }
+                Some(run) => println!(
+                    "  Run:     {}: this was last written in its folder while it ran",
+                    run.id
+                ),
+                None if runs_fitting > 1 => {
+                    println!("  Run:     not named: {runs_fitting} runs were going in that folder when this was");
+                    println!("           written. Name the one with --run <id>");
+                }
+                None => {
+                    println!("  Run:     none found that wrote this. Name one with --run <id>");
+                }
+            }
+            match signing {
+                Signing::With(key_name, private) => {
+                    let (_, files) = model_origin::sign_model(
+                        &dest,
+                        Some(&origin),
+                        &private,
+                        true,
+                        Some(content),
+                    )?;
+                    println!(
+                        "  Signed:  key '{key_name}' ({}, id {}), {files} file{}",
+                        private.level.signature,
+                        keys::short(&private.public()?.sign_id()?),
+                        if files == 1 { "" } else { "s" }
+                    );
+                    println!("  Check:   zernel model verify {label}");
+                }
+                Signing::Without(why) => {
+                    println!("  Signed:  no: {why}.");
+                    println!("           Sign it later with: zernel model sign {label}");
+                }
+            }
         }
         ModelCommands::List { json } => {
             let registry = load_registry();
+            let known = model_origin::known_keys(&super::pqc::store());
             if json {
-                println!("{}", list_json(&registry, &registry_dir())?);
+                println!(
+                    "{}",
+                    list_json(
+                        &registry,
+                        &registry_dir(),
+                        &known,
+                        model_origin::signing_available()
+                    )?
+                );
                 return Ok(());
             }
             if registry.is_empty() {
@@ -210,22 +490,113 @@ pub async fn run(cmd: ModelCommands) -> Result<()> {
             }
 
             let header = format!(
-                "{:<20} {:<10} {:<12} {:>10} {:>10}",
-                "Name", "Version", "Tag", "Size", "Saved"
+                "{:<20} {:<10} {:<12} {:>10} {:<10} {}",
+                "Name", "Version", "Tag", "Size", "Saved", "Signed by"
             );
             println!("{header}");
-            println!("{}", "-".repeat(70));
+            println!("{}", "-".repeat(84));
 
             for entry in &registry {
-                let saved = &entry.saved_at[..10]; // just date
+                let saved = entry.saved_at.get(..10).unwrap_or(&entry.saved_at); // just date
+                let folder = registry_dir().join(&entry.name).join(&entry.tag);
+                let signed = match model_origin::signature_note(&folder, &known) {
+                    Some(note) => note
+                        .key_name
+                        .unwrap_or_else(|| "a key not in your key store".into()),
+                    None => "not signed".into(),
+                };
                 println!(
-                    "{:<20} {:<10} {:<12} {:>10} {}",
+                    "{:<20} {:<10} {:<12} {:>10} {:<10} {}",
                     entry.name,
                     entry.version,
                     entry.tag,
                     format_size(entry.size_bytes),
                     saved,
+                    signed,
                 );
+            }
+            println!();
+            println!("A signature is checked with: zernel model verify <name>:<tag>");
+        }
+        ModelCommands::Sign {
+            model,
+            key,
+            replace,
+        } => {
+            let (entry, folder) = saved(&model)?;
+            let label = format!("{}:{}", entry.name, entry.tag);
+            if !model_origin::signing_available() {
+                return Err(ossl::unsupported(keys::LEVELS[0].signature));
+            }
+            let private = super::pqc::store().load_private(&key)?;
+            // The origin describes the files as they were saved. Signing
+            // it over other files would put a false statement under a
+            // valid signature.
+            let content = sign::Content::read(&folder, ossl::Hash::Sha256)?;
+            if let Some(saved) = &entry.content_sha256 {
+                if &content.digest()? != saved {
+                    bail!(
+                        "the files of {label} are not the ones that were saved, so its origin no longer describes them. Save the model again from files you trust: zernel model save <path> --name {} --tag {}",
+                        entry.name,
+                        entry.tag
+                    );
+                }
+            }
+            // A model saved before origins were noted still gets a
+            // statement of what it is and when it was saved.
+            let origin = entry.origin.clone().unwrap_or_else(|| Origin {
+                tool: format!("zernel {}", env!("CARGO_PKG_VERSION")),
+                model: label.clone(),
+                saved_at: entry.saved_at.clone(),
+                run: None,
+            });
+            let (signature, files) =
+                model_origin::sign_model(&folder, Some(&origin), &private, replace, Some(content))?;
+            println!("Signed {label}");
+            println!("  Files:     {files}");
+            println!(
+                "  Key:       {key} ({}, id {})",
+                private.level.signature,
+                keys::short(&private.public()?.sign_id()?)
+            );
+            match &origin.run {
+                Some(run) => println!("  Origin:    run {}", run.id),
+                None => println!("  Origin:    no run on record"),
+            }
+            println!("  Signature: {}", signature.display());
+            println!("  To check:  zernel model verify {label}");
+        }
+        ModelCommands::Verify {
+            model,
+            public,
+            json,
+        } => {
+            let (entry, folder) = saved(&model)?;
+            let label = format!("{}:{}", entry.name, entry.tag);
+            let runs = ExperimentStore::open(&tracker::experiments_db_path()).ok();
+            let report = model_origin::check_model(
+                &label,
+                &folder,
+                entry.origin.as_ref(),
+                &super::pqc::store(),
+                public.as_deref(),
+                |id| {
+                    tracker::is_experiment_id(id)
+                        && runs
+                            .as_ref()
+                            .is_some_and(|store| matches!(store.get(id), Ok(Some(_))))
+                },
+            )?;
+            if json {
+                println!("{}", serde_json::to_string(&report)?);
+            } else {
+                print_report(&report);
+            }
+            if !report.is_valid() {
+                // The finding is on the output. The exit code is for
+                // scripts: anything but a valid signature fails.
+                let _ = std::io::stdout().flush();
+                std::process::exit(1);
             }
         }
         ModelCommands::Deploy {
@@ -477,11 +848,24 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
 /// What `zernel model list --json` prints. Other programs read it, so the
 /// shape is a contract: `schema` goes up when a field is removed or changes
 /// meaning.
-fn list_json(registry: &[ModelEntry], dir: &Path) -> Result<String> {
+///
+/// `signature` says who a signature names and is not a finding: nothing
+/// is checked for a list. `zernel model verify --json` checks. `signing`
+/// says whether this system can sign, and with which keys of the user's
+/// own.
+fn list_json(
+    registry: &[ModelEntry],
+    dir: &Path,
+    known: &[KnownKey],
+    can_sign: bool,
+) -> Result<String> {
     let models: Vec<serde_json::Value> = registry
         .iter()
         .map(|entry| {
+            let folder = dir.join(&entry.name).join(&entry.tag);
             serde_json::json!({
+                "signature": model_origin::signature_note(&folder, known),
+                "origin": entry.origin,
                 "name": entry.name,
                 "tag": entry.tag,
                 "version": entry.version,
@@ -493,9 +877,15 @@ fn list_json(registry: &[ModelEntry], dir: &Path) -> Result<String> {
             })
         })
         .collect();
+    let own: Vec<&str> = known
+        .iter()
+        .filter(|key| key.own)
+        .map(|key| key.name.as_str())
+        .collect();
     Ok(serde_json::to_string(&serde_json::json!({
         "schema": 1,
         "models": models,
+        "signing": { "available": can_sign, "keys": own },
     }))?)
 }
 
@@ -513,13 +903,19 @@ mod tests {
             saved_at: "2026-11-10T12:00:00+00:00".into(),
             git_commit: None,
             size_bytes: 2048,
+            origin: None,
+            content_sha256: None,
         }];
-        let text = list_json(&registry, Path::new("/home/u/.zernel/models")).unwrap();
+        let text = list_json(&registry, Path::new("/home/u/.zernel/models"), &[], true).unwrap();
         let json: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(json["schema"], 1);
         assert_eq!(json["models"][0]["name"], "resnet");
         assert_eq!(json["models"][0]["size_bytes"], 2048);
         assert!(json["models"][0]["git_commit"].is_null());
+        assert!(json["models"][0]["signature"].is_null());
+        assert!(json["models"][0]["origin"].is_null());
+        assert_eq!(json["signing"]["available"], true);
+        assert_eq!(json["signing"]["keys"].as_array().unwrap().len(), 0);
         assert!(json["models"][0]["path"]
             .as_str()
             .unwrap()
@@ -529,7 +925,44 @@ mod tests {
     #[test]
     fn an_empty_registry_is_an_empty_list() {
         let json: serde_json::Value =
-            serde_json::from_str(&list_json(&[], Path::new("/x")).unwrap()).unwrap();
+            serde_json::from_str(&list_json(&[], Path::new("/x"), &[], false).unwrap()).unwrap();
         assert_eq!(json["models"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn a_registry_from_before_origins_is_still_read() {
+        let old = r#"[{"name":"resnet","version":"1.0.0","tag":"latest","source_path":"./ckpt","saved_at":"2026-11-10T12:00:00+00:00","git_commit":null,"size_bytes":2048}]"#;
+        let entries: Vec<ModelEntry> = serde_json::from_str(old).unwrap();
+        assert!(entries[0].origin.is_none());
+        assert!(entries[0].content_sha256.is_none());
+        // And written back without the fields it never had.
+        let back = serde_json::to_string(&entries).unwrap();
+        assert!(!back.contains("origin") && !back.contains("content_sha256"));
+    }
+
+    #[test]
+    fn the_list_names_the_run_and_the_signer() {
+        let registry = vec![ModelEntry {
+            name: "starter".into(),
+            version: "1.0.0".into(),
+            tag: "v1".into(),
+            source_path: "models/starter.pt".into(),
+            saved_at: "2026-11-12T10:02:00+00:00".into(),
+            git_commit: None,
+            size_bytes: 7,
+            origin: Some(Origin {
+                tool: "zernel 0.1.0".into(),
+                model: "starter:v1".into(),
+                saved_at: "2026-11-12T10:02:00Z".into(),
+                run: None,
+            }),
+            content_sha256: Some("ab".repeat(32)),
+        }];
+        let tmp = tempfile::tempdir().unwrap();
+        let text = list_json(&registry, tmp.path(), &[], false).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(json["models"][0]["origin"]["model"], "starter:v1");
+        assert!(json["models"][0]["origin"].get("run").is_none());
+        assert!(json["models"][0]["signature"].is_null());
     }
 }

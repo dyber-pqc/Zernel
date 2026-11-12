@@ -21,7 +21,7 @@ It scans this machine only. It does not probe the network or other hosts.
 | `tls.library` | The OpenSSL version, and `Groups` or `Curves` in `/etc/ssl/openssl.cnf` | OpenSSL is 3.5 or later and nothing limits it to classical groups |
 | `tls.nginx` | `ssl_ecdh_curve` in the nginx configuration, if nginx serves TLS | The hybrid group is not shut out |
 | `vpn.wireguard` | `PresharedKey` for each peer in `/etc/wireguard/*.conf` | Every peer has one |
-| `models.signatures` | Each model saved with `zernel model save` | Each has a signature made with `zernel pqc sign` |
+| `models.signatures` | Each model saved with `zernel model save` | Each has a signature, as `zernel model save` makes one where you have a key |
 | `packages.signatures` | How packages are verified | Not yet: see below |
 | `ssh.host-keys` | The host keys the SSH server uses | Not yet: see below |
 | `ssh.user-keys` | `~/.ssh/*.pub` and `authorized_keys` of every account | Not yet: see below |
@@ -49,7 +49,7 @@ So three findings say "quantum-vulnerable" on every machine, name what they are 
 - What a server at the other end accepts. A hybrid key exchange needs both sides.
 - Private keys. Only public keys and certificates are read.
 - Anything behind a link in a home folder. The service reads as root, so in folders that belong to users it reads plain files only, and never follows a link to somebody else's.
-- Model signatures are found, not checked. Checking means hashing the whole model: `zernel pqc verify` does that.
+- Model signatures are found, not checked. Checking means hashing the whole model: `zernel model verify <name>:<tag>` does that.
 - Disk encryption, Kerberos tickets, application secrets, hardware tokens.
 
 ## The score
@@ -74,7 +74,7 @@ A freshly installed Zernel scores 25: only TLS is protected out of the box. With
 |---|---|---|
 | `ssh-server-pq-kex` | `/etc/ssh/sshd_config.d/00-zernel-pqc.conf` with one `KexAlgorithms` line | `sudo zernel pqc revert ssh-server-pq-kex` |
 | `ssh-client-pq-kex` | `/etc/ssh/ssh_config.d/00-zernel-pqc.conf` with one `KexAlgorithms` line | `sudo zernel pqc revert ssh-client-pq-kex` |
-| `sign-models` | A `.zernel-sig` file beside each unsigned model in `~/.zernel/models` | `zernel pqc sign-models --remove` |
+| `sign-models` | A `.zernel-sig` file beside each unsigned model in `~/.zernel/models`, with the origin that was noted when the model was saved inside what is signed. A model whose files changed since it was saved is skipped | `zernel pqc sign-models --remove` |
 
 The two SSH fixes limit key exchange to the hybrids the installed OpenSSH has. Each one:
 
