@@ -161,6 +161,17 @@ done <<< "$ADDONS"
 # Everyone may read the files. What the archives marked as programs stays so.
 chmod -R u=rwX,go=rX "$STAGE/pkg"
 
+# The Python Debugger keeps the addresses of its running debug adapters in
+# a folder inside its own extension folder, and does not start when it
+# cannot make that folder. Installed for every user, its extension folder
+# belongs to root, so the folder is made here: empty, and open to all the
+# way /tmp is (sticky, so a user removes only files of their own). No file
+# of the extension is changed.
+DEBUGPY="$EXTENSIONS/ms-python.debugpy"
+[ -d "$DEBUGPY" ] || { echo "ERROR: the Python Debugger was not unpacked to $DEBUGPY" >&2; exit 1; }
+mkdir -p "$DEBUGPY/.noConfigDebugAdapterEndpoints"
+chmod 1777 "$DEBUGPY/.noConfigDebugAdapterEndpoints"
+
 SIZE="$(du -sk "$STAGE/pkg/usr" | cut -f1)"
 cat > "$STAGE/pkg/DEBIAN/control" << EOF
 Package: zernel-editor-addons
