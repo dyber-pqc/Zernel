@@ -78,7 +78,11 @@ What happens:
    and appends every reading to `metrics.jsonl`, the history of the run
 7. Brings the latest value of each metric in the store up to date about
    once a second
-8. On completion, records final status and duration
+8. Looks every few seconds at what the script, and everything it started,
+   is using of the machine, and keeps each look in `usage.jsonl`: see
+   below
+9. On completion, records final status and duration, and lists the files
+   that were written in the folder it was started in: see below
 
 A run ends as `Done`, `Failed` (the script exited with an error) or
 `Interrupted`. Ctrl+C, a closed terminal and SIGTERM all interrupt: zernel
@@ -86,6 +90,34 @@ waits up to 10 seconds for the script to stop, ends it if it has not,
 finishes the record and exits with code 130. A run whose zernel was killed
 outright, or whose machine lost power, is also reported as `Interrupted`
 and not as running for ever.
+
+**What a run used of the machine.** The looks are at the processes of
+the run only. Each one notes the processor time they used since the look
+before, in percent of one core (400 is four cores kept busy), and the
+memory they hold in RAM. Where `nvidia-smi` is on the path, it also notes
+how busy each GPU of the machine is and how much of its memory is in use,
+by whoever is using it, and the GPU memory the processes of the run hold.
+The looks come every 2 seconds at first, every 5 after ten minutes and
+every 15 after an hour. At the end the means and the peaks are kept in
+`usage.json`, and `zernel run` prints them in a line.
+
+These are looks, not a meter. What happens between two of them is not
+seen, and a run that is over within a second has none. The processor and
+memory figures come from `/proc` and are there on Linux only. A figure
+that could not be read is left out. It is never written as zero. The GPU
+part has been tried against a stand-in for `nvidia-smi` and not on a
+machine with a GPU.
+
+**The files a run wrote.** When a run ends, `zernel run` looks through
+the folder it was started in for files that were written while it was
+going, and keeps the list in `outputs.json`: path, size, time, and
+whether the name ends as model weights do (`.pt`, `.safetensors`,
+`.ckpt`, `.gguf`, `.onnx` and the like). It is a look at the folder, not
+a trace of the script: a file another program wrote there in that time is
+listed too, and a file the script wrote somewhere else is not. Hidden
+folders, `__pycache__`, `node_modules` and virtual environments are
+passed over. The look is bounded (8 folders deep, 50,000 entries, 3
+seconds, 200 files listed), and the list says when a bound was reached.
 
 **Recognized metric patterns:**
 - `loss: 1.234` or `loss=1.234`
@@ -125,11 +157,12 @@ Keyboard shortcuts:
 
 ### `zernel exp list`
 
-List all tracked experiments.
+List all tracked experiments, the newest first, each with its tags.
 
 ```bash
 zernel exp list
 zernel exp list --limit 50
+zernel exp list --tag baseline     # only the ones with this tag
 ```
 
 Output:
@@ -153,10 +186,31 @@ zernel exp show exp-20260330-142315-a1b2c3d4 --json
 zernel exp show exp-20260330-142315-a1b2c3d4 --json --points 500
 ```
 
+It also shows the tags and the note of the run, what it used of the
+machine, and the files it wrote.
+
 With `--json` the answer also holds the metric history of the run. A long
 run has more readings than a chart can use, so the history is thinned to
 at most `--points` readings (2000 unless given), evenly spaced, always
-with the first and the last.
+with the first and the last. The looks at what the run used are thinned
+the same way.
+
+### `zernel exp note <id> [text]`, `zernel exp tag`, `zernel exp untag`
+
+What you say about a run, kept apart from what `zernel run` observed.
+
+```bash
+zernel exp note exp-20260330-142315-a1b2c3d4 lr too high, loss jumps after epoch 12
+zernel exp note exp-20260330-142315-a1b2c3d4            # show the note
+zernel exp note exp-20260330-142315-a1b2c3d4 --clear    # take it away
+zernel exp tag exp-20260330-142315-a1b2c3d4 baseline keep
+zernel exp untag exp-20260330-142315-a1b2c3d4 keep
+```
+
+A note is up to 2000 characters. A tag is a short word: up to 32 letters,
+digits, dots, dashes and underscores, starting with a letter or a digit,
+and a run takes up to 16. Both are kept in `notes.json` in the folder of
+the run, and go when the run is deleted.
 
 ### `zernel exp compare <a> <b>`
 
@@ -319,6 +373,28 @@ it changing, so a reader should ignore the ones it does not know.
 `metrics` holds the latest value of each metric. Values that are not
 numbers JSON can hold (NaN, infinity) are left out.
 
+Each run also has `note` (or `null`), `tags` (a list, empty for none)
+and `usage`: what the run used of the machine, or `null` for a run that
+was not looked at.
+
+```json
+{
+  "schema": 1,
+  "samples": 41,
+  "cpu_mean": 187.4,
+  "cpu_peak": 240.0,
+  "rss_peak_mib": 812.3,
+  "gpu": { "count": 1, "util_mean": 93.0, "util_peak": 99.0, "mem_peak_mib": 10240.0, "run_mem_peak_mib": 9800.0 }
+}
+```
+
+`samples` is the number of looks the figures are from. `cpu_mean` and
+`cpu_peak` are in percent of one processor core. `gpu` is `null` where no
+NVIDIA GPU was seen. In it, `util_mean` is over all GPUs and over the
+run, `mem_peak_mib` is the most GPU memory seen in use on the machine,
+and `run_mem_peak_mib` the most the processes of the run held. A figure
+that could not be read is `null`.
+
 `exp show --json` gives one such run as `run`, and with it:
 
 | Field | Meaning |
@@ -326,6 +402,10 @@ numbers JSON can hold (NaN, infinity) are left out.
 | `log_path` | The file holding what the script printed, or `null` |
 | `series_total` | The number of readings in the history of the run |
 | `series` | The history, thinned to `--points`: `{"t": 12.4, "values": {"loss": 1.93, "step": 40.0}}`, where `t` is seconds since the run started |
+| `cwd` | The folder the run was started in, or `null` for a run from before it was noted |
+| `script_sha256` | SHA-256 of the script as it was when the run started, or `null` |
+| `outputs` | The files the run wrote: `{"truncated": false, "files": [{"path": "models/starter.pt", "size_bytes": 5632, "written_at": "2026-11-12T05:21:26Z", "checkpoint": true}]}`. `path` is from `cwd`. `null` for a run that is still going or from before lists were made |
+| `usage_series` | The looks at what the run used, thinned to `--points`: `{"t": 4.0, "cpu": 187.5, "rss_mib": 812.3, "gpus": [{"index": 0, "util": 93.0, "mem_mib": 10240.0, "mem_total_mib": 24564.0}], "gpu_mem_run_mib": 9800.0}`. What a look could not read is left out of it |
 
 `model list --json` gives `models`, each with `name`, `tag`, `version`,
 `size_bytes`, `saved_at`, `git_commit`, `source_path`, `path` (the

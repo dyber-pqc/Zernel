@@ -6,9 +6,9 @@
 //! them, so the shape is a contract: `schema` goes up when a field is
 //! removed or changes meaning. Adding a field does not change it.
 
-use super::process;
 use super::series::{self, Point};
 use super::store::{Experiment, ExperimentStatus};
+use super::{context, notes, outputs, process, usage};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -86,11 +86,22 @@ pub struct Run {
     pub metrics: BTreeMap<String, f64>,
     /// The named arguments the script was started with.
     pub hyperparams: BTreeMap<String, serde_json::Value>,
+    /// What its owner wrote about the run, if anything.
+    pub note: Option<String>,
+    /// The tags its owner gave it.
+    pub tags: Vec<String>,
+    /// What the run used of the machine, in means and peaks. Nothing for
+    /// a run that was not looked at: see `usage`.
+    pub usage: Option<usage::Summary>,
 }
 
 impl Run {
     pub fn new(exp: &Experiment, dir: &Path) -> Self {
+        let said = notes::read(dir);
         Self {
+            note: said.note,
+            tags: said.tags,
+            usage: usage::read_summary(dir),
             id: exp.id.clone(),
             name: exp.name.clone(),
             state: state(exp, dir),
@@ -133,13 +144,26 @@ pub struct ShowReport {
     pub series_total: usize,
     /// The history, thinned to the number of points asked for.
     pub series: Vec<Point>,
+    /// The folder the run was started in, where it was noted.
+    pub cwd: Option<String>,
+    /// SHA-256 of the script as it was when the run started.
+    pub script_sha256: Option<String>,
+    /// The files the run wrote, where the list was made: see `outputs`.
+    pub outputs: Option<outputs::Outputs>,
+    /// What the run used of the machine over time, thinned as `series` is.
+    pub usage_series: Vec<usage::Sample>,
 }
 
 impl ShowReport {
     pub fn new(exp: &Experiment, dir: &Path, max_points: usize) -> Self {
         let log = dir.join("output.log");
         let history = series::read(dir);
+        let context = context::read(dir);
         Self {
+            cwd: context.as_ref().and_then(|c| c.cwd.clone()),
+            script_sha256: context.and_then(|c| c.script_sha256),
+            outputs: outputs::read(dir),
+            usage_series: usage::thin(usage::read(dir), max_points),
             schema: SCHEMA,
             run: Run::new(exp, dir),
             log_path: log.exists().then(|| log.display().to_string()),

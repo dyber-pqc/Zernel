@@ -2,7 +2,7 @@
 
 use crate::experiments::store::{Experiment, ExperimentStatus, ExperimentStore};
 use crate::experiments::tracker::{self, MetricExtractor};
-use crate::experiments::{context, params, process, series};
+use crate::experiments::{context, outputs, params, process, series, usage};
 use anyhow::{Context, Result};
 use chrono::Utc;
 use std::collections::HashMap;
@@ -87,6 +87,7 @@ pub async fn run(script: &str, args: &[String]) -> Result<()> {
 
     let python = detect_python();
     let start = Instant::now();
+    let started_at = std::time::SystemTime::now();
 
     let spawned = tokio::process::Command::new(&python)
         .arg(script)
@@ -106,6 +107,13 @@ pub async fn run(script: &str, args: &[String]) -> Result<()> {
             return Err(e).with_context(|| format!("failed to launch: {python} {script}"));
         }
     };
+
+    // What the script, and everything it starts, uses of the machine is
+    // looked at every few seconds until it ends.
+    let (looked_enough, looking_until) = watch::channel(false);
+    let looking = child
+        .id()
+        .map(|pid| tokio::spawn(usage::record(pid, run_dir.clone(), start, looking_until)));
 
     let stdout = child
         .stdout
@@ -196,6 +204,8 @@ pub async fn run(script: &str, args: &[String]) -> Result<()> {
         }
     };
     let duration = start.elapsed();
+    let ended_at = std::time::SystemTime::now();
+    let _ = looked_enough.send(true);
 
     let _ = tokio::time::timeout(DRAIN_GRACE, async {
         let _ = stdout_handle.await;
@@ -221,6 +231,23 @@ pub async fn run(script: &str, args: &[String]) -> Result<()> {
     store.finish(&exp_id, final_status.clone(), duration.as_secs_f64())?;
     process::clear(&run_dir);
 
+    // What it used of the machine, and what it left in this folder. Both
+    // come after the record: a run is not lost over either.
+    let used = match looking {
+        Some(looking) => tokio::time::timeout(DRAIN_GRACE, looking)
+            .await
+            .ok()
+            .and_then(|joined| joined.ok())
+            .flatten(),
+        None => None,
+    };
+    let written = std::env::current_dir()
+        .ok()
+        .map(|cwd| outputs::collect(&cwd, started_at, ended_at));
+    if let Some(written) = &written {
+        let _ = outputs::write(&run_dir, written);
+    }
+
     say(format_args!(""));
     say(format_args!("---"));
     say(format_args!("  Status:    {final_status}"));
@@ -234,6 +261,20 @@ pub async fn run(script: &str, args: &[String]) -> Result<()> {
         for (k, v) in sorted {
             say(format_args!("    {k}: {v:.4}"));
         }
+    }
+
+    if let Some(used) = &used {
+        say(format_args!("  Machine:   {}", used.in_words()));
+    }
+    if let Some(written) = written.as_ref().filter(|w| !w.files.is_empty()) {
+        let checkpoints = written.files.iter().filter(|f| f.checkpoint).count();
+        let more = if written.truncated { " or more" } else { "" };
+        say(format_args!(
+            "  Wrote:     {}{more} file{} in this folder, {checkpoints} that look{} like a checkpoint",
+            written.files.len(),
+            if written.files.len() == 1 { "" } else { "s" },
+            if checkpoints == 1 { "s" } else { "" },
+        ));
     }
 
     say(format_args!(""));

@@ -585,6 +585,199 @@ fn a_run_leaves_a_record_with_settings_history_and_log() {
         .success());
 }
 
+/// A program that answers as `nvidia-smi` does, for a machine with one
+/// GPU on which every Python process holds 777 MiB.
+#[cfg(unix)]
+fn stand_in_for_nvidia_smi(dir: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(dir).unwrap();
+    let program = dir.join("nvidia-smi");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\ncase \"$1\" in\n--query-gpu=*) echo '0, 50, 1024, 24564' ;;\n--query-compute-apps=*) for d in /proc/[0-9]*; do if grep -q python \"$d/comm\" 2>/dev/null; then echo \"${d#/proc/}, 777\"; fi; done ;;\n*) exit 1 ;;\nesac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_run_is_recorded_with_what_it_used_and_what_it_wrote() {
+    if !python_is_here() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    std::fs::write(home.join("old.pt"), b"from before the run").unwrap();
+    std::fs::write(
+        home.join("train.py"),
+        "import pathlib, time\nheld = bytearray(40 * 1024 * 1024)\nend = time.time() + 3.5\nwhile time.time() < end:\n    sum(range(20000))\nprint('epoch: 1 loss: 0.5')\npathlib.Path('out').mkdir(exist_ok=True)\npathlib.Path('out/model.pt').write_bytes(b'weights' * 100)\npathlib.Path('out/log.csv').write_text('epoch,loss\\n1,0.5\\n')\n",
+    )
+    .unwrap();
+    stand_in_for_nvidia_smi(&home.join("bin"));
+    let path = format!(
+        "{}:{}",
+        home.join("bin").display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let run = Command::new(zernel_bin())
+        .args(["run", "train.py"])
+        .current_dir(home)
+        .env("HOME", home)
+        .env("PATH", &path)
+        .env("ZERNEL_LOG", "zernel=error")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&run.stdout).to_string();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(said.contains("Machine:"), "{said}");
+    assert!(
+        said.contains("2 files in this folder, 1 that looks like a checkpoint"),
+        "{said}"
+    );
+
+    let list = json_of(&zernel_at(home, &["exp", "list", "--json"]));
+    let listed = &list["runs"][0];
+    let id = listed["id"].as_str().unwrap().to_string();
+    assert!(listed["note"].is_null());
+    assert_eq!(listed["tags"].as_array().unwrap().len(), 0);
+    let used = &listed["usage"];
+    assert!(used["samples"].as_u64().unwrap() >= 1, "{used}");
+    assert!(used["rss_peak_mib"].as_f64().unwrap() > 40.0, "{used}");
+    assert!(used["cpu_peak"].as_f64().unwrap() > 30.0, "{used}");
+    assert_eq!(used["gpu"]["count"], 1);
+    assert_eq!(used["gpu"]["util_mean"], 50.0);
+    assert_eq!(used["gpu"]["mem_peak_mib"], 1024.0);
+    assert_eq!(
+        used["gpu"]["run_mem_peak_mib"], 777.0,
+        "the GPU memory of the processes of the run, and of no others"
+    );
+
+    let show = json_of(&zernel_at(home, &["exp", "show", &id, "--json"]));
+    assert_eq!(show["run"]["usage"], *used);
+    let looks = show["usage_series"].as_array().unwrap();
+    assert_eq!(looks.len() as u64, used["samples"].as_u64().unwrap());
+    assert!(looks[0]["t"].as_f64().unwrap() >= 0.5);
+    assert_eq!(looks[0]["gpus"][0]["util"], 50.0);
+    assert_eq!(show["script_sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(
+        std::fs::canonicalize(show["cwd"].as_str().unwrap()).unwrap(),
+        std::fs::canonicalize(home).unwrap()
+    );
+    let files = show["outputs"]["files"].as_array().unwrap();
+    assert_eq!(show["outputs"]["truncated"], false);
+    assert_eq!(
+        files.len(),
+        2,
+        "what was there before is not listed: {files:?}"
+    );
+    assert_eq!(files[0]["path"], "out/model.pt");
+    assert_eq!(files[0]["checkpoint"], true);
+    assert_eq!(files[0]["size_bytes"], 700);
+    assert_eq!(files[1]["path"], "out/log.csv");
+    assert_eq!(files[1]["checkpoint"], false);
+
+    let text = zernel_at(home, &["exp", "show", &id]);
+    let shown = String::from_utf8_lossy(&text.stdout).to_string();
+    assert!(shown.contains("Machine:"), "{shown}");
+    assert!(
+        shown.contains("out/model.pt (700 bytes)  looks like a checkpoint"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_run_takes_a_note_and_tags_and_is_found_by_them() {
+    if !python_is_here() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    std::fs::write(home.join("a.py"), "print('loss: 0.5')\n").unwrap();
+    std::fs::write(home.join("b.py"), "print('loss: 0.4')\n").unwrap();
+    assert!(zernel_at(home, &["run", "a.py"]).status.success());
+    // Ids are made from the second a run starts in.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert!(zernel_at(home, &["run", "b.py"]).status.success());
+    let list = json_of(&zernel_at(home, &["exp", "list", "--json"]));
+    let runs = list["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 2);
+    let (newer, older) = (
+        runs[0]["id"].as_str().unwrap(),
+        runs[1]["id"].as_str().unwrap(),
+    );
+
+    assert!(zernel_at(home, &["exp", "tag", older, "baseline", "keep"])
+        .status
+        .success());
+    assert!(zernel_at(home, &["exp", "tag", newer, "keep"])
+        .status
+        .success());
+    assert!(
+        zernel_at(home, &["exp", "note", older, "lr", "too", "high"])
+            .status
+            .success()
+    );
+    let noted = zernel_at(home, &["exp", "note", older]);
+    assert_eq!(String::from_utf8_lossy(&noted.stdout).trim(), "lr too high");
+
+    let list = json_of(&zernel_at(home, &["exp", "list", "--json"]));
+    assert_eq!(list["runs"][1]["note"], "lr too high");
+    assert_eq!(list["runs"][1]["tags"][0], "baseline");
+    assert_eq!(list["runs"][1]["tags"][1], "keep");
+    assert!(list["runs"][0]["note"].is_null());
+
+    let ids = |tag: &str| -> Vec<String> {
+        json_of(&zernel_at(home, &["exp", "list", "--json", "--tag", tag]))["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|run| run["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(ids("baseline"), [older]);
+    assert_eq!(ids("keep"), [newer, older]);
+    assert!(ids("nobody").is_empty());
+    // The newest one with the tag, however many runs came after it.
+    let one = json_of(&zernel_at(
+        home,
+        &["exp", "list", "--json", "--tag", "baseline", "--limit", "1"],
+    ));
+    assert_eq!(one["runs"][0]["id"], older);
+
+    assert!(zernel_at(home, &["exp", "untag", older, "keep"])
+        .status
+        .success());
+    assert_eq!(ids("keep"), [newer]);
+    assert!(zernel_at(home, &["exp", "note", older, "--clear"])
+        .status
+        .success());
+    let show = json_of(&zernel_at(home, &["exp", "show", older, "--json"]));
+    assert!(show["run"]["note"].is_null());
+    assert_eq!(show["run"]["tags"].as_array().unwrap().len(), 1);
+
+    // What cannot be a tag, and a run that is not there, are refused.
+    assert!(!zernel_at(home, &["exp", "tag", older, "two words"])
+        .status
+        .success());
+    assert!(
+        !zernel_at(home, &["exp", "tag", "exp-20260101-000000-00000000", "x"])
+            .status
+            .success()
+    );
+    assert!(!zernel_at(home, &["exp", "note", "../../etc", "x"])
+        .status
+        .success());
+
+    // Deleting a run takes its note and tags with it.
+    assert!(zernel_at(home, &["exp", "delete", older]).status.success());
+    assert!(ids("baseline").is_empty());
+}
+
 #[test]
 fn a_script_that_fails_is_recorded_as_failed() {
     if !python_is_here() {

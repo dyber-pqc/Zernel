@@ -4,7 +4,8 @@ use crate::experiments::compare;
 use crate::experiments::report::{self, ListReport, Run, ShowReport, SCHEMA};
 use crate::experiments::store::ExperimentStore;
 use crate::experiments::tracker;
-use anyhow::Result;
+use crate::experiments::{notes, outputs, usage};
+use anyhow::{anyhow, bail, Result};
 use clap::Subcommand;
 
 #[derive(Subcommand)]
@@ -17,6 +18,9 @@ pub enum ExpCommands {
         /// Print JSON for other programs to read
         #[arg(long)]
         json: bool,
+        /// Only experiments with this tag
+        #[arg(long)]
+        tag: Option<String>,
     },
     /// Compare two experiments
     Compare {
@@ -41,6 +45,41 @@ pub enum ExpCommands {
         /// Experiment ID
         id: String,
     },
+    /// Write a note on an experiment, or show the one it has
+    Note {
+        /// Experiment ID
+        id: String,
+        /// The note. Without it, the note the experiment has is shown
+        text: Vec<String>,
+        /// Take the note away
+        #[arg(long, conflicts_with = "text")]
+        clear: bool,
+    },
+    /// Give an experiment tags, to find it by
+    Tag {
+        /// Experiment ID
+        id: String,
+        /// The tags to add
+        #[arg(required = true)]
+        tags: Vec<String>,
+    },
+    /// Take tags off an experiment
+    Untag {
+        /// Experiment ID
+        id: String,
+        /// The tags to take off
+        #[arg(required = true)]
+        tags: Vec<String>,
+    },
+}
+
+/// The folder of a run that is in the records. Only an id of the kind
+/// zernel makes is ever turned into a path.
+fn folder_of(store: &ExperimentStore, id: &str) -> Result<std::path::PathBuf> {
+    if !tracker::is_experiment_id(id) || store.get(id)?.is_none() {
+        bail!("experiment not found: {id}");
+    }
+    Ok(tracker::experiment_dir(id))
 }
 
 pub async fn run(cmd: ExpCommands) -> Result<()> {
@@ -48,8 +87,24 @@ pub async fn run(cmd: ExpCommands) -> Result<()> {
     let store = ExperimentStore::open(&db_path)?;
 
     match cmd {
-        ExpCommands::List { limit, json } => {
-            let experiments = store.list(limit)?;
+        ExpCommands::List { limit, json, tag } => {
+            let experiments = match &tag {
+                None => store.list(limit)?,
+                Some(tag) => {
+                    notes::check_tag(tag)?;
+                    // Tags are kept with the runs, not in the store: all
+                    // runs are looked through, and the newest that have
+                    // the tag are kept.
+                    let mut tagged = store.list(usize::MAX >> 1)?;
+                    tagged.retain(|exp| {
+                        notes::read(&tracker::experiment_dir(&exp.id))
+                            .tags
+                            .contains(tag)
+                    });
+                    tagged.truncate(limit);
+                    tagged
+                }
+            };
 
             if json {
                 let report = ListReport {
@@ -64,16 +119,21 @@ pub async fn run(cmd: ExpCommands) -> Result<()> {
             }
 
             if experiments.is_empty() {
-                println!("No experiments yet. Run `zernel run <script>` to create one.");
+                match &tag {
+                    Some(tag) => println!("No experiments have the tag {tag}."),
+                    None => {
+                        println!("No experiments yet. Run `zernel run <script>` to create one.")
+                    }
+                }
                 return Ok(());
             }
 
             let header = format!(
-                "{:<28} {:<24} {:<11} {:>10} {:>10} {:>10}",
-                "ID", "Name", "Status", "Loss", "Acc", "Duration"
+                "{:<28} {:<24} {:<11} {:>10} {:>10} {:>10}  {}",
+                "ID", "Name", "Status", "Loss", "Acc", "Duration", "Tags"
             );
             println!("{header}");
-            println!("{}", "-".repeat(96));
+            println!("{}", "-".repeat(104));
 
             for exp in &experiments {
                 let loss = exp
@@ -90,11 +150,13 @@ pub async fn run(cmd: ExpCommands) -> Result<()> {
                     .duration_secs
                     .map(format_duration)
                     .unwrap_or_else(|| "-".into());
-                let state = report::state(exp, &tracker::experiment_dir(&exp.id));
+                let dir = tracker::experiment_dir(&exp.id);
+                let state = report::state(exp, &dir);
+                let tags = notes::read(&dir).tags.join(" ");
 
                 println!(
-                    "{:<28} {:<24} {:<11} {:>10} {:>10} {}",
-                    exp.id, exp.name, state, loss, acc, duration
+                    "{:<28} {:<24} {:<11} {:>10} {:>10} {:>10}  {}",
+                    exp.id, exp.name, state, loss, acc, duration, tags
                 );
             }
         }
@@ -134,6 +196,21 @@ pub async fn run(cmd: ExpCommands) -> Result<()> {
             if let Some(d) = exp.duration_secs {
                 println!("  Duration:   {}", format_duration(d));
             }
+            let said = notes::read(&dir);
+            if !said.tags.is_empty() {
+                println!("  Tags:       {}", said.tags.join(" "));
+            }
+            if let Some(note) = &said.note {
+                let mut lines = note.lines();
+                println!("  Note:       {}", lines.next().unwrap_or_default());
+                for line in lines {
+                    println!("              {line}");
+                }
+            }
+            if let Some(used) = usage::read_summary(&dir) {
+                println!("  Machine:    {}", used.in_words());
+                println!("              from {} looks while it ran", used.samples);
+            }
 
             if !exp.hyperparams.is_empty() {
                 println!("\n  Hyperparameters:");
@@ -152,6 +229,28 @@ pub async fn run(cmd: ExpCommands) -> Result<()> {
                     println!("    {k}: {v:.6}");
                 }
             }
+
+            if let Some(written) = outputs::read(&dir) {
+                if !written.files.is_empty() {
+                    println!("\n  Files written in its folder while it ran:");
+                    for file in written.files.iter().take(20) {
+                        let what = if file.checkpoint {
+                            "  looks like a checkpoint"
+                        } else {
+                            ""
+                        };
+                        println!("    {} ({} bytes){what}", file.path, file.size_bytes);
+                    }
+                    if written.files.len() > 20 {
+                        println!("    and {} more", written.files.len() - 20);
+                    }
+                    if written.truncated {
+                        println!(
+                            "    The folder was not looked through to the end: there may be more."
+                        );
+                    }
+                }
+            }
         }
         ExpCommands::Delete { id } => {
             if store.delete(&id)? {
@@ -166,6 +265,44 @@ pub async fn run(cmd: ExpCommands) -> Result<()> {
                 println!("Deleted experiment: {id}");
             } else {
                 anyhow::bail!("experiment not found: {id}");
+            }
+        }
+        ExpCommands::Note { id, text, clear } => {
+            let dir = folder_of(&store, &id)?;
+            let mut said = notes::read(&dir);
+            if text.is_empty() && !clear {
+                match &said.note {
+                    Some(note) => println!("{note}"),
+                    None => println!("{id} has no note. Write one: zernel exp note {id} <text>"),
+                }
+                return Ok(());
+            }
+            said.set_note(&text.join(" "))?;
+            notes::write(&dir, &said)
+                .map_err(|error| anyhow!("the note could not be kept: {error}"))?;
+            match &said.note {
+                Some(_) => println!("Note kept for {id}."),
+                None => println!("{id} has no note now."),
+            }
+        }
+        ExpCommands::Tag { id, tags } => {
+            let dir = folder_of(&store, &id)?;
+            let mut said = notes::read(&dir);
+            let added = said.add_tags(&tags)?;
+            notes::write(&dir, &said)
+                .map_err(|error| anyhow!("the tags could not be kept: {error}"))?;
+            println!("{id}: {added} added. Tags: {}", said.tags.join(" "));
+        }
+        ExpCommands::Untag { id, tags } => {
+            let dir = folder_of(&store, &id)?;
+            let mut said = notes::read(&dir);
+            let removed = said.remove_tags(&tags);
+            notes::write(&dir, &said)
+                .map_err(|error| anyhow!("the tags could not be kept: {error}"))?;
+            if said.tags.is_empty() {
+                println!("{id}: {removed} taken off. It has no tags now.");
+            } else {
+                println!("{id}: {removed} taken off. Tags: {}", said.tags.join(" "));
             }
         }
     }
