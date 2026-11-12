@@ -31,6 +31,39 @@ const MAX_OUTPUT = 64 * 1024 * 1024;
  * @property {number | null} duration_secs
  * @property {Record<string, number>} metrics the latest value of each
  * @property {Record<string, unknown>} hyperparams
+ * @property {string | null} note what its owner wrote about the run
+ * @property {string[]} tags
+ * @property {Usage | null} usage what it used of the machine, or null for a run that was not looked at
+ */
+
+/**
+ * What a run used of the machine: means and peaks of the looks zernel took
+ * while it ran. A figure that could not be read is null, never zero.
+ * @typedef {Object} Usage
+ * @property {number} samples how many looks the figures are from
+ * @property {number | null} cpuMean percent of one processor core
+ * @property {number | null} cpuPeak
+ * @property {number | null} rssPeakMib memory held in RAM
+ * @property {{count: number, utilMean: number | null, utilPeak: number | null, memPeakMib: number | null, runMemPeakMib: number | null} | null} gpu null where no NVIDIA GPU was seen
+ */
+
+/**
+ * One look at what a run was using.
+ * @typedef {Object} UsagePoint
+ * @property {number} t seconds since the run started
+ * @property {number | null} cpu
+ * @property {number | null} rssMib
+ * @property {number | null} gpuUtil how busy the GPUs were, the mean over them
+ * @property {number | null} gpuMemRunMib GPU memory held by the processes of the run
+ */
+
+/**
+ * A file a run wrote in the folder it was started in.
+ * @typedef {Object} OutputFile
+ * @property {string} path from that folder
+ * @property {number} sizeBytes
+ * @property {string} writtenAt
+ * @property {boolean} checkpoint true when its name ends as model weights do
  */
 
 /**
@@ -46,6 +79,10 @@ const MAX_OUTPUT = 64 * 1024 * 1024;
  * @property {string[]} logTail the last lines of the log
  * @property {number} seriesTotal readings before thinning
  * @property {Point[]} series
+ * @property {string | null} cwd the folder the run was started in
+ * @property {string | null} scriptSha256
+ * @property {{truncated: boolean, files: OutputFile[]} | null} outputs null for a run whose folder was not looked through
+ * @property {UsagePoint[]} usageSeries
  */
 
 /**
@@ -296,7 +333,95 @@ function toRun(raw) {
             params !== null && typeof params === 'object' && !Array.isArray(params)
                 ? /** @type {Record<string, unknown>} */ (params)
                 : {},
+        note: text(r.note),
+        // A tag goes on a command line, so only plain ones are taken.
+        tags: Array.isArray(r.tags) ? r.tags.filter((tag) => typeof tag === 'string' && RUN_TAG.test(tag)) : [],
+        usage: toUsage(r.usage),
     };
+}
+
+/**
+ * @param {unknown} raw
+ * @returns {Usage | null}
+ */
+function toUsage(raw) {
+    if (raw === null || typeof raw !== 'object') {
+        return null;
+    }
+    const u = /** @type {Record<string, unknown>} */ (raw);
+    const samples = finite(u.samples);
+    if (samples === null || samples < 1) {
+        return null;
+    }
+    /** @type {Usage['gpu']} */
+    let gpu = null;
+    if (u.gpu !== null && typeof u.gpu === 'object') {
+        const g = /** @type {Record<string, unknown>} */ (u.gpu);
+        gpu = {
+            count: finite(g.count) ?? 0,
+            utilMean: finite(g.util_mean),
+            utilPeak: finite(g.util_peak),
+            memPeakMib: finite(g.mem_peak_mib),
+            runMemPeakMib: finite(g.run_mem_peak_mib),
+        };
+    }
+    return { samples, cpuMean: finite(u.cpu_mean), cpuPeak: finite(u.cpu_peak), rssPeakMib: finite(u.rss_peak_mib), gpu };
+}
+
+/**
+ * @param {unknown} raw the `usage_series` of a run
+ * @returns {UsagePoint[]}
+ */
+function toUsageSeries(raw) {
+    /** @type {UsagePoint[]} */
+    const points = [];
+    for (const item of Array.isArray(raw) ? raw : []) {
+        if (item === null || typeof item !== 'object') {
+            continue;
+        }
+        const p = /** @type {Record<string, unknown>} */ (item);
+        const t = finite(p.t);
+        if (t === null) {
+            continue;
+        }
+        const busy = (Array.isArray(p.gpus) ? p.gpus : [])
+            .map((gpu) => (gpu !== null && typeof gpu === 'object' ? finite(/** @type {Record<string, unknown>} */ (gpu).util) : null))
+            .filter((util) => util !== null);
+        points.push({
+            t,
+            cpu: finite(p.cpu),
+            rssMib: finite(p.rss_mib),
+            gpuUtil: busy.length > 0 ? busy.reduce((sum, util) => sum + util, 0) / busy.length : null,
+            gpuMemRunMib: finite(p.gpu_mem_run_mib),
+        });
+    }
+    return points;
+}
+
+/**
+ * @param {unknown} raw the `outputs` of a run
+ * @returns {RunDetail['outputs']}
+ */
+function toOutputs(raw) {
+    if (raw === null || typeof raw !== 'object' || !Array.isArray(/** @type {Record<string, unknown>} */ (raw).files)) {
+        return null;
+    }
+    const o = /** @type {{truncated?: unknown, files: unknown[]}} */ (raw);
+    /** @type {OutputFile[]} */
+    const files = [];
+    for (const item of o.files) {
+        if (item === null || typeof item !== 'object') {
+            continue;
+        }
+        const f = /** @type {Record<string, unknown>} */ (item);
+        const path = text(f.path);
+        // A path from the folder of the run, and nothing that leads out of it.
+        if (!path || path.startsWith('/') || path.split('/').includes('..')) {
+            continue;
+        }
+        files.push({ path, sizeBytes: finite(f.size_bytes) ?? 0, writtenAt: text(f.written_at) ?? '', checkpoint: f.checkpoint === true });
+    }
+    return { truncated: o.truncated === true, files };
 }
 
 /**
@@ -336,6 +461,10 @@ function parseShow(output) {
         logTail: Array.isArray(json.log_tail) ? json.log_tail.filter((line) => typeof line === 'string') : [],
         seriesTotal: finite(json.series_total) ?? points.length,
         series: points,
+        cwd: text(json.cwd),
+        scriptSha256: text(json.script_sha256),
+        outputs: toOutputs(json.outputs),
+        usageSeries: toUsageSeries(json.usage_series),
     };
 }
 
@@ -686,6 +815,43 @@ async function deleteRun(binary, id) {
     await run(binary, ['exp', 'delete', id]);
 }
 
+/** A tag of a run, as `zernel exp tag` takes them. */
+const RUN_TAG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
+/** The longest note `zernel exp note` takes, in characters. */
+const NOTE_MAX = 2000;
+
+/**
+ * Writes the note of a run, or takes it away when the text is empty.
+ * @param {string} binary
+ * @param {string} id
+ * @param {string} note
+ */
+async function setNote(binary, id, note) {
+    if (!RUN_ID.test(id)) {
+        throw new CliError('failed', 'That is not the id of a run.');
+    }
+    const words = note.trim();
+    // After "--" the text is taken as it is, also when it begins with a dash.
+    await run(binary, words === '' ? ['exp', 'note', id, '--clear'] : ['exp', 'note', id, '--', words]);
+}
+
+/**
+ * Gives a run tags, or takes tags off it.
+ * @param {string} binary
+ * @param {string} id
+ * @param {'tag' | 'untag'} what
+ * @param {string[]} tags
+ */
+async function tagRun(binary, id, what, tags) {
+    if (!RUN_ID.test(id)) {
+        throw new CliError('failed', 'That is not the id of a run.');
+    }
+    if (tags.length === 0 || !tags.every((tag) => RUN_TAG.test(tag))) {
+        throw new CliError('failed', 'A tag is up to 32 letters, digits, dots, dashes and underscores, and starts with a letter or a digit.');
+    }
+    await run(binary, ['exp', what === 'untag' ? 'untag' : 'tag', id, ...tags]);
+}
+
 /**
  * @typedef {Object} Tool
  * @property {string} name what `zernel install` calls it
@@ -804,7 +970,9 @@ module.exports = {
     CliError,
     MODEL_NAME,
     MODEL_TAG,
+    NOTE_MAX,
     PROJECT_NAME,
+    RUN_TAG,
     SCHEMA,
     deleteRun,
     explain,
@@ -825,8 +993,10 @@ module.exports = {
     readModels,
     run,
     saveModel,
+    setNote,
     showRun,
     signModel,
+    tagRun,
     toolState,
     verifyModel,
 };

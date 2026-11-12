@@ -29,9 +29,24 @@ const format = require('./format');
  *
  * @typedef {Object} Chart
  * @property {string} name
+ * @property {string} [title] what to call it on the page, where that is not its name
+ * @property {boolean} [fromZero] drawn from zero up: an amount, not a course
  * @property {'step' | 'epoch' | 'time'} axis
  * @property {string[]} latest the last value of each line, as text
  * @property {[number, number][][]} lines one per run
+ *
+ * @typedef {Object} Said what the owner of a run wrote about it
+ * @property {string[]} tags
+ * @property {string} note
+ *
+ * @typedef {Object} Files the files a run wrote
+ * @property {{path: string, size: string, written: string, checkpoint: boolean, canSave: boolean}[]} rows
+ * @property {string} note
+ *
+ * @typedef {Object} Use what a run used of the machine
+ * @property {[string, string][]} facts
+ * @property {Chart[]} charts
+ * @property {string} note
  *
  * @typedef {Object} Table
  * @property {string[]} columns
@@ -49,7 +64,12 @@ const format = require('./format');
  * @property {string[]} notes
  * @property {string[]} logEnd the last lines of the log of a run that failed, else empty
  * @property {boolean} live true while a run shown is still going
+ * @property {Said | null} said null where two runs are compared
+ * @property {Files | null} files null where there is no list of them to show
+ * @property {Use | null} use null where there is nothing to say about it
  */
+
+const MIB = 1024 * 1024;
 
 const NO_METRICS =
     'This run printed no metrics that zernel recognises. zernel reads values such as "loss: 0.42" or "accuracy=0.9" from what the script prints.';
@@ -137,6 +157,120 @@ function thinningNote(detail) {
 }
 
 /**
+ * The files a run wrote in the folder it was started in.
+ * @param {RunDetail} detail
+ * @returns {Files | null}
+ */
+function filesOf(detail) {
+    if (detail.outputs === null) {
+        // A list is made when a run ends. A run from before lists were
+        // made has none, and nothing is said about what it may have written.
+        return detail.run.state === 'running' ? { rows: [], note: 'The files this run writes are listed when it has ended.' } : null;
+    }
+    const rows = detail.outputs.files.map((file) => ({
+        path: file.path,
+        size: format.memory(file.sizeBytes),
+        written: format.dateTime(file.writtenAt),
+        checkpoint: file.checkpoint,
+        // Saving needs the folder the path is from.
+        canSave: file.checkpoint && detail.cwd !== null,
+    }));
+    if (rows.length === 0) {
+        return { rows, note: 'This run wrote no files in the folder it was started in.' };
+    }
+    const more = detail.outputs.truncated ? ' The folder was not looked through to the end, so there may be more.' : '';
+    return {
+        rows,
+        note: `Written in the folder the run was started in while it was going. A file another program wrote there in that time is listed too.${more}`,
+    };
+}
+
+/**
+ * One line of a chart from the looks at a run.
+ * @param {RunDetail} detail
+ * @param {(point: import('./cli').UsagePoint) => number | null} pick
+ * @returns {[number, number][]}
+ */
+function useLine(detail, pick) {
+    /** @type {[number, number][]} */
+    const line = [];
+    for (const point of detail.usageSeries) {
+        const value = pick(point);
+        if (value !== null) {
+            line.push([point.t, value]);
+        }
+    }
+    return line;
+}
+
+/**
+ * What a run used of the machine.
+ * @param {RunDetail} detail
+ * @returns {Use | null}
+ */
+function useOf(detail) {
+    const usage = detail.run.usage;
+    if (usage === null) {
+        if (detail.run.state === 'running') {
+            return null;
+        }
+        return {
+            facts: [],
+            charts: [],
+            note: 'There are no figures on what this run used of the machine. It was over before the first look at it, or it is from before zernel took such looks.',
+        };
+    }
+    const percent = (/** @type {number} */ value) => `${Math.round(value)}%`;
+    const memory = (/** @type {number} */ mib) => format.memory(mib * MIB);
+    /** @type {[string, string][]} */
+    const facts = [];
+    if (usage.rssPeakMib !== null) {
+        facts.push(['Memory at most', memory(usage.rssPeakMib)]);
+    }
+    if (usage.cpuMean !== null) {
+        facts.push(['Processor, mean', `${percent(usage.cpuMean)} of one core`]);
+    }
+    if (usage.cpuPeak !== null) {
+        facts.push(['Processor at most', `${percent(usage.cpuPeak)} of one core`]);
+    }
+    if (usage.gpu) {
+        const over = usage.gpu.count > 1 ? ` over ${usage.gpu.count} GPUs` : '';
+        if (usage.gpu.utilMean !== null) {
+            facts.push(['GPU busy, mean', `${percent(usage.gpu.utilMean)}${over}`]);
+        }
+        if (usage.gpu.runMemPeakMib !== null) {
+            facts.push(['GPU memory of this run at most', memory(usage.gpu.runMemPeakMib)]);
+        }
+        if (usage.gpu.memPeakMib !== null) {
+            facts.push(['GPU memory in use on the machine at most', memory(usage.gpu.memPeakMib)]);
+        }
+    }
+    /** @type {[string, string, (point: import('./cli').UsagePoint) => number | null, (value: number) => string][]} */
+    const drawn = [
+        ['use:cpu', 'Processor, percent of one core', (point) => point.cpu, percent],
+        ['use:memory', 'Memory, MiB', (point) => point.rssMib, memory],
+        ['use:gpu', 'GPU busy, percent', (point) => point.gpuUtil, percent],
+        ['use:gpumem', 'GPU memory of this run, MiB', (point) => point.gpuMemRunMib, memory],
+    ];
+    /** @type {Chart[]} */
+    const charts = [];
+    for (const [name, title, pick, show] of drawn) {
+        const line = useLine(detail, pick);
+        // One look is a figure, not a course over time.
+        if (line.length >= 2) {
+            charts.push({ name, title, axis: 'time', fromZero: true, lines: [line], latest: [show(line[line.length - 1][1])] });
+        }
+    }
+    const looks = usage.samples === 1 ? 'one look' : `${usage.samples.toLocaleString('en-US')} looks`;
+    const gpu = usage.gpu ? '' : ' No NVIDIA GPU was seen while it ran.';
+    return {
+        facts,
+        charts,
+        note: `From ${looks} at the processes of the run while it was going. What happened between two looks is not in these figures.${gpu}`,
+    };
+}
+
+/**
  * The page of one run.
  * @param {RunDetail} detail
  * @param {Date} [now]
@@ -178,6 +312,9 @@ function runPage(detail, now = new Date()) {
         // need its last lines on its page: the log is one click away.
         logEnd: run.state === 'failed' ? detail.logTail : [],
         live: run.state === 'running',
+        said: { tags: run.tags, note: run.note ?? '' },
+        files: filesOf(detail),
+        use: useOf(detail),
     };
 }
 
@@ -226,6 +363,9 @@ function comparePage(a, b, now = new Date()) {
         notes,
         logEnd: [],
         live: a.run.state === 'running' || b.run.state === 'running',
+        said: null,
+        files: null,
+        use: null,
     };
 }
 

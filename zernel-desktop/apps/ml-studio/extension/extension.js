@@ -26,6 +26,7 @@ const { ModelPanels, VIEW_TYPE: MODEL_VIEW_TYPE } = require('./src/modelPanel');
 const { signatureWords } = require('./src/modelPage');
 const { GpuView } = require('./src/gpuView');
 const { RunPanels, VIEW_TYPE } = require('./src/runPanel');
+const { RunsTablePanel, VIEW_TYPE: RUNS_TABLE_VIEW_TYPE } = require('./src/runsTablePanel');
 const chat = require('./src/chat');
 const { ServersView } = require('./src/serversView');
 const { ChatPanels } = require('./src/chatPanel');
@@ -76,6 +77,10 @@ function activate(context) {
     const gpus = new GpuView(settings);
     const panels = new RunPanels(context, settings, output);
     const modelPanels = new ModelPanels(context, settings, models, output);
+    const runsTable = new RunsTablePanel(context, settings, output, {
+        openRun: (id) => panels.open(id),
+        compare: (a, b) => panels.open(a, { other: b }),
+    });
 
     const runsTree = vscode.window.createTreeView('zernel.runs', { treeDataProvider: runs });
     const modelsTree = vscode.window.createTreeView('zernel.models', { treeDataProvider: models });
@@ -234,6 +239,7 @@ function activate(context) {
             void tools.refresh();
         }
         panels.refreshLive();
+        runsTable.tick(now);
     };
     const timer = setInterval(tick, EVERY.tick);
 
@@ -247,6 +253,9 @@ function activate(context) {
             void tools.refresh();
         }
         panels.refreshAll();
+        if (runsTable.visible()) {
+            void runsTable.load();
+        }
     };
 
     /**
@@ -356,6 +365,135 @@ function activate(context) {
                 return;
             }
         }
+    };
+
+    /**
+     * A run: the one of a row or a page, or one picked from the list when
+     * the command was chosen by name.
+     * @param {unknown} target
+     * @param {string} title what the pick is for
+     * @returns {Promise<import('./src/cli').Run | null>}
+     */
+    const pickRun = async (target, title) => {
+        if (runs.readAt === 0) {
+            await runs.refresh();
+        }
+        const given = typeof target === 'string' ? target : target !== null && typeof target === 'object' ? /** @type {any} */ (target).id : null;
+        if (typeof given === 'string') {
+            const known = runs.find(given);
+            if (known) {
+                return known;
+            }
+            // A run that is in the table and not among the newest of the list.
+            try {
+                return (await cli.showRun(settings().cli, given, 2)).run;
+            } catch {
+                return null;
+            }
+        }
+        if (runs.runs.length === 0) {
+            void vscode.window.showInformationMessage('There are no runs yet.');
+            return null;
+        }
+        const picked = await vscode.window.showQuickPick(
+            runs.runs.map((run) => ({ label: run.name, description: format.runDescription(run), detail: run.id, run })),
+            { title, placeHolder: 'A run', matchOnDescription: true, matchOnDetail: true },
+        );
+        return picked?.run ?? null;
+    };
+
+    /** After a note or a tag changed: everything that shows runs reads them again. */
+    const runsChanged = async () => {
+        await runs.refresh();
+        panels.refreshAll();
+        if (runsTable.visible()) {
+            void runsTable.load();
+        }
+    };
+
+    /** @param {unknown} [target] */
+    const noteRun = async (target) => {
+        const run = await pickRun(target, 'Write a note on a run');
+        if (!run) {
+            return;
+        }
+        const typed = await vscode.window.showInputBox({
+            title: `Note on ${run.name}`,
+            prompt: 'What you tried, and what you made of it. Leave empty to take the note away.',
+            value: (run.note ?? '').replace(/\s+/g, ' '),
+            ignoreFocusOut: true,
+            validateInput: (value) => (value.length > cli.NOTE_MAX ? `A note is at most ${cli.NOTE_MAX} characters, and this has ${value.length}.` : null),
+        });
+        if (typed === undefined) {
+            return;
+        }
+        try {
+            await cli.setNote(settings().cli, run.id, typed);
+        } catch (error) {
+            void vscode.window.showErrorMessage(`The note could not be kept: ${say(error)}`);
+            return;
+        }
+        await runsChanged();
+    };
+
+    /** @param {unknown} [target] */
+    const tagRun = async (target) => {
+        const run = await pickRun(target, 'Tag a run');
+        if (!run) {
+            return;
+        }
+        const others = [...new Set(runs.runs.flatMap((other) => other.tags))].filter((tag) => !run.tags.includes(tag)).sort();
+        const typed = await vscode.window.showInputBox({
+            title: `Tag ${run.name}`,
+            prompt: `One tag or several, with spaces between.${others.length > 0 ? ` In use on other runs: ${others.slice(0, 12).join(' ')}` : ''}`,
+            placeHolder: 'baseline',
+            ignoreFocusOut: true,
+            validateInput: (value) => {
+                const bad = value.split(/\s+/).filter(Boolean).find((tag) => !cli.RUN_TAG.test(tag));
+                return bad ? `"${bad}" cannot be a tag. A tag is up to 32 letters, digits, dots, dashes and underscores, and starts with a letter or a digit.` : null;
+            },
+        });
+        const tags = (typed ?? '').split(/\s+/).filter(Boolean);
+        if (tags.length === 0) {
+            return;
+        }
+        try {
+            await cli.tagRun(settings().cli, run.id, 'tag', tags);
+        } catch (error) {
+            void vscode.window.showErrorMessage(`The run could not be tagged: ${say(error)}`);
+            return;
+        }
+        await runsChanged();
+    };
+
+    /**
+     * @param {unknown} [target]
+     * @param {unknown} [tag] the tag to take off, when a page named it
+     */
+    const untagRun = async (target, tag) => {
+        const run = await pickRun(target, 'Take a tag off a run');
+        if (!run) {
+            return;
+        }
+        if (run.tags.length === 0) {
+            void vscode.window.showInformationMessage(`${run.name} has no tags.`);
+            return;
+        }
+        let off = typeof tag === 'string' && run.tags.includes(tag) ? [tag] : null;
+        if (!off) {
+            const picked = await vscode.window.showQuickPick(run.tags, { title: `Take tags off ${run.name}`, placeHolder: 'The tags to take off', canPickMany: true });
+            off = picked ?? [];
+        }
+        if (off.length === 0) {
+            return;
+        }
+        try {
+            await cli.tagRun(settings().cli, run.id, 'untag', off);
+        } catch (error) {
+            void vscode.window.showErrorMessage(`The tag could not be taken off: ${say(error)}`);
+            return;
+        }
+        await runsChanged();
     };
 
     /** @param {unknown} target */
@@ -1365,6 +1503,19 @@ function activate(context) {
         vscode.commands.registerCommand('zernel.refresh', refreshAll),
         vscode.commands.registerCommand('zernel.showRun', showRun),
         vscode.commands.registerCommand('zernel.openLog', openLog),
+        vscode.commands.registerCommand('zernel.runs.table', () => runsTable.open()),
+        vscode.commands.registerCommand('zernel.runs.note', noteRun),
+        vscode.commands.registerCommand('zernel.runs.tag', tagRun),
+        vscode.commands.registerCommand('zernel.runs.untag', untagRun),
+        vscode.window.registerWebviewPanelSerializer(RUNS_TABLE_VIEW_TYPE, {
+            /**
+             * @param {vscode.WebviewPanel} panel
+             * @param {any} state what the page stored: what the user chose to see
+             */
+            async deserializeWebviewPanel(panel, state) {
+                runsTable.adopt(panel, state?.view ?? null);
+            },
+        }),
         vscode.commands.registerCommand('zernel.compareRuns', compareRuns),
         vscode.commands.registerCommand('zernel.copyRunId', copyRunId),
         vscode.commands.registerCommand('zernel.deleteRun', deleteRun),

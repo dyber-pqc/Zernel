@@ -1,0 +1,228 @@
+/*
+ * Copyright (C) 2026 Dyber, Inc.
+ *
+ * The table of all runs. Colours and fonts come from the theme of the
+ * editor (page.css), so the page follows light, dark and high contrast
+ * themes.
+ */
+
+main {
+    max-width: none;
+}
+
+.runs-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 16px;
+}
+
+.runs-head .summary {
+    margin: 0;
+}
+
+.bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 14px 0 0;
+}
+
+.bar input[type='search'] {
+    flex: 1 1 18em;
+    min-width: 12em;
+    max-width: 34em;
+    padding: 4px 8px;
+    border: 1px solid var(--vscode-input-border, var(--line));
+    border-radius: 2px;
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    font: inherit;
+}
+
+.bar input[type='search']::placeholder {
+    color: var(--vscode-input-placeholderForeground);
+}
+
+.bar select {
+    padding: 4px 6px;
+    border: 1px solid var(--vscode-dropdown-border, var(--line));
+    border-radius: 2px;
+    background: var(--vscode-dropdown-background);
+    color: var(--vscode-dropdown-foreground);
+    font: inherit;
+}
+
+.bar input:focus-visible,
+.bar select:focus-visible,
+.chooser input:focus-visible,
+table.runs input:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: 1px;
+}
+
+button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+/* ------------------------------------------------- choosing the columns */
+
+.chooser {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 28px;
+    margin: 12px 0 0;
+    padding: 12px 14px 10px;
+    border: 1px solid var(--line);
+    border-radius: 3px;
+}
+
+.chooser[hidden] {
+    display: none;
+}
+
+.chooser fieldset {
+    min-width: 11em;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.chooser legend {
+    padding: 0 0 4px;
+    color: var(--quiet);
+    font-size: 0.9em;
+    font-weight: 600;
+}
+
+.chooser label {
+    display: block;
+    padding: 1px 0;
+    overflow-wrap: anywhere;
+}
+
+.chooser .actions {
+    flex-basis: 100%;
+    margin-top: 8px;
+}
+
+/* -------------------------------------------------------------- the table */
+
+.table-wrap {
+    margin-top: 14px;
+    overflow-x: auto;
+}
+
+table.runs {
+    width: auto;
+    min-width: 100%;
+    border-collapse: collapse;
+}
+
+table.runs th,
+table.runs td {
+    padding: 5px 14px 5px 0;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+    vertical-align: middle;
+    white-space: nowrap;
+}
+
+table.runs thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--vscode-editor-background);
+    font-weight: 600;
+}
+
+table.runs .value {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+table.runs td.none::after {
+    content: '\00b7';
+    color: var(--quiet);
+}
+
+table.runs .tick {
+    width: 1%;
+    padding-right: 10px;
+}
+
+table.runs tbody tr:hover {
+    background: var(--vscode-list-hoverBackground);
+}
+
+/* A heading is a button that orders the table by its column. */
+button.sort {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+}
+
+button.sort:hover {
+    background: none;
+    text-decoration: underline;
+}
+
+.way {
+    display: inline-block;
+    width: 0;
+    height: 0;
+    margin-left: 6px;
+    border-left: 4px solid transparent;
+    border-right: 4px solid transparent;
+    vertical-align: middle;
+}
+
+.way-ascending {
+    border-bottom: 6px solid currentColor;
+}
+
+.way-descending {
+    border-top: 6px solid currentColor;
+}
+
+button.link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--vscode-textLink-foreground);
+    font: inherit;
+    text-align: left;
+}
+
+button.link:hover {
+    background: none;
+    color: var(--vscode-textLink-activeForeground);
+    text-decoration: underline;
+}
+
+.tag {
+    display: inline-block;
+    margin-right: 4px;
+    padding: 0 7px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    font-size: 0.92em;
+}
+
+.sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}
+
+.foot {
+    margin-top: 12px;
+}

@@ -86,13 +86,14 @@ class RunsView {
     getTreeItem(run) {
         const item = new vscode.TreeItem(run.name, vscode.TreeItemCollapsibleState.None);
         item.id = run.id;
-        item.description = format.runDescription(run);
+        // Tags come first: they are what the owner of the run called it.
+        item.description = [...run.tags, format.runDescription(run)].filter(Boolean).join(' · ');
         const [icon, colour] = ICONS[/** @type {keyof typeof ICONS} */ (run.state)] ?? ['circle-outline', 'descriptionForeground'];
         item.iconPath = new vscode.ThemeIcon(icon, new vscode.ThemeColor(colour));
         item.contextValue = run.state === 'running' ? 'run.running' : 'run.finished';
         item.tooltip = tooltip(run);
         item.accessibilityInformation = {
-            label: `${run.name}, ${format.stateLabel(run.state)}, ${format.runDescription(run)}`,
+            label: [run.name, format.stateLabel(run.state), run.tags.length > 0 ? `tagged ${run.tags.join(', ')}` : '', format.runDescription(run)].filter(Boolean).join(', '),
         };
         item.command = { command: 'zernel.showRun', title: 'Open Run', arguments: [run] };
         return item;

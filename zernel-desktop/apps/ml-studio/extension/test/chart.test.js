@@ -151,11 +151,17 @@ const RUN = {
     duration_secs: 12.3,
     metrics: { loss: 0.2, step: 5 },
     hyperparams: { lr: 0.01, name: 'run 7' },
+    note: null,
+    tags: [],
+    usage: null,
 };
+
+/** What a run from before zernel noted its folder, its files and its use of the machine has of those. */
+const REST = { cwd: null, scriptSha256: null, outputs: null, usageSeries: [] };
 
 test('the page of a run says what zernel recorded and nothing else', () => {
     const series = history(5, (i) => ({ step: i + 1, loss: 1 / (i + 1) }));
-    const content = page.runPage({ run: RUN, logPath: '/x/output.log', logTail: [], seriesTotal: 5, series });
+    const content = page.runPage({ ...REST, run: RUN, logPath: '/x/output.log', logTail: [], seriesTotal: 5, series });
     assert.equal(content.mode, 'run');
     assert.equal(content.title, 'train');
     assert.equal(content.live, false);
@@ -182,7 +188,7 @@ test('the page of a run says what zernel recorded and nothing else', () => {
 
 test('a run that is still going says for how long, and is marked live', () => {
     const content = page.runPage(
-        { run: { ...RUN, state: 'running', duration_secs: null, finished_at: null }, logPath: null, logTail: [], seriesTotal: 0, series: [] },
+        { ...REST, run: { ...RUN, state: 'running', duration_secs: null, finished_at: null }, logPath: null, logTail: [], seriesTotal: 0, series: [] },
         new Date('2026-11-10T12:02:05Z'),
     );
     assert.equal(content.live, true);
@@ -191,13 +197,13 @@ test('a run that is still going says for how long, and is marked live', () => {
 });
 
 test('a run with last values and no history says that the history is missing', () => {
-    const content = page.runPage({ run: RUN, logPath: null, logTail: [], seriesTotal: 0, series: [] });
+    const content = page.runPage({ ...REST, run: RUN, logPath: null, logTail: [], seriesTotal: 0, series: [] });
     assert.equal(content.charts.length, 0);
     assert.match(content.chartsEmpty, /No history was kept/);
 });
 
 test('a run that printed no metrics is told what zernel looks for', () => {
-    const content = page.runPage({ run: { ...RUN, metrics: {}, hyperparams: {} }, logPath: null, logTail: [], seriesTotal: 0, series: [] });
+    const content = page.runPage({ ...REST, run: { ...RUN, metrics: {}, hyperparams: {} }, logPath: null, logTail: [], seriesTotal: 0, series: [] });
     assert.match(content.chartsEmpty, /loss: 0\.42/);
     assert.match(content.metrics.empty, /no metrics/);
     assert.match(content.settings.empty, /without named arguments/);
@@ -205,13 +211,14 @@ test('a run that printed no metrics is told what zernel looks for', () => {
 
 test('thinned charts say how much of the history they show', () => {
     const series = history(1500, (i) => ({ loss: 1 / (i + 1) }));
-    const content = page.runPage({ run: RUN, logPath: null, logTail: [], seriesTotal: 120000, series });
+    const content = page.runPage({ ...REST, run: RUN, logPath: null, logTail: [], seriesTotal: 120000, series });
     assert.deepEqual(content.notes, ['The charts show 1,500 of the 120,000 readings of this run, evenly spaced.']);
 });
 
 test('two runs are set side by side, with what differs', () => {
-    const a = { run: RUN, logPath: null, logTail: [], seriesTotal: 3, series: history(3, (i) => ({ step: i, loss: 1 - i * 0.1 })) };
+    const a = { ...REST, run: RUN, logPath: null, logTail: [], seriesTotal: 3, series: history(3, (i) => ({ step: i, loss: 1 - i * 0.1 })) };
     const b = {
+        ...REST,
         run: { ...RUN, id: 'exp-20261110-130000-ffff0000', metrics: { loss: 0.1 }, hyperparams: { lr: 0.001, name: 'run 7' } },
         logPath: null,
         logTail: [], seriesTotal: 3,
@@ -230,16 +237,16 @@ test('two runs are set side by side, with what differs', () => {
 });
 
 test('a comparison drawn against time says that both runs start at zero', () => {
-    const a = { run: RUN, logPath: null, logTail: [], seriesTotal: 2, series: history(2, () => ({ loss: 1 })) };
+    const a = { ...REST, run: RUN, logPath: null, logTail: [], seriesTotal: 2, series: history(2, () => ({ loss: 1 })) };
     const content = page.comparePage(a, a);
     assert.deepEqual(content.notes, ['Charts drawn against time start both runs at zero.']);
 });
 
 test('a run that failed shows the end of its log, and only such a run', () => {
     const tail = ['Traceback (most recent call last):', 'ValueError: the learning rate must be positive'];
-    const failed = page.runPage({ run: { ...RUN, state: 'failed' }, logPath: '/x/output.log', logTail: tail, seriesTotal: 0, series: [] });
+    const failed = page.runPage({ ...REST, run: { ...RUN, state: 'failed' }, logPath: '/x/output.log', logTail: tail, seriesTotal: 0, series: [] });
     assert.deepEqual(failed.logEnd, tail);
-    const done = page.runPage({ run: RUN, logPath: '/x/output.log', logTail: tail, seriesTotal: 0, series: [] });
+    const done = page.runPage({ ...REST, run: RUN, logPath: '/x/output.log', logTail: tail, seriesTotal: 0, series: [] });
     assert.deepEqual(done.logEnd, []);
 });
 
@@ -263,4 +270,36 @@ test('a script that counts epochs and no steps has its metrics drawn against epo
     assert.equal(chart.axisFor([epochs, timed], 'loss'), 'time');
     const at = chart.layout({ lines: [chart.extract(epochs, 'loss', 'epoch')], axis: 'epoch', width: 600, height: 240 });
     assert.equal(at.xTitle, 'epoch');
+});
+
+test('an amount is drawn from zero up when asked', () => {
+    /** @type {[number, number][][]} */
+    const lines = [
+        [
+            [1, 89.6],
+            [3, 91.2],
+            [5, 90.4],
+        ],
+    ];
+    const lowest = (/** @type {ReturnType<typeof chart.layout>} */ at) => Number(at.yTicks[0].label);
+    const highest = (/** @type {ReturnType<typeof chart.layout>} */ at) => Number(at.yTicks[at.yTicks.length - 1].label);
+    const close = chart.layout({ lines, axis: 'time', width: 400, height: 200 });
+    assert.ok(lowest(close) > 80, 'a course is drawn around its readings');
+    const whole = chart.layout({ lines, axis: 'time', width: 400, height: 200, fromZero: true });
+    assert.equal(lowest(whole), 0);
+    assert.ok(highest(whole) >= 91.2);
+    // Readings below zero are not cut off by it.
+    const below = chart.layout({
+        lines: [
+            [
+                [1, -2],
+                [2, 3],
+            ],
+        ],
+        axis: 'time',
+        width: 400,
+        height: 200,
+        fromZero: true,
+    });
+    assert.ok(lowest(below) <= -2);
 });

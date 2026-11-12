@@ -33,6 +33,43 @@ with everything it recorded.
 what each measured last and which settings differ. It does not say which
 run is better: whether lower or higher is good depends on the metric.
 
+**The runs table** (the table button above the Runs list, or Open the
+Runs Table in the Command Palette) sets up to 500 of the newest runs side
+by side in one tab. There is a column for every result and every setting
+any run has, and for what a run used of the machine. At first it shows
+the three results and three settings that the most runs have. Columns
+chooses others, and the choice is kept. A click on a heading orders the
+table by that column: a run with no value there comes last either way.
+The filter looks in names, ids, states, tags, notes and settings, and the
+tag choice narrows to one tag. Two ticked runs can be compared. The table
+orders and filters. It does not mark a best run.
+
+**The page of a run** also has, below its charts and tables:
+
+- **Tags and note.** A tag is a short word to find runs by, a note is
+  what you tried and what you made of it. Both are yours, kept by
+  `zernel exp tag` and `zernel exp note` apart from what zernel observed.
+  They are changed on the page, from the row of the run in the list, and
+  from the Command Palette, and shown in the list and the table.
+- **What it used of the machine.** Memory at most, and processor use in
+  percent of one core, with a chart of each over the run. Where
+  `nvidia-smi` is there, how busy the GPUs were and the GPU memory the
+  run held. The figures are from looks zernel takes every few seconds at
+  the processes of the run ([cli.md](cli.md#zernel-run-script-args)),
+  and the page says how many looks, and that what happened between two is
+  not in them. A machine without an NVIDIA GPU is said to have shown
+  none. No figure is made up. The charts are drawn from zero, so that a
+  small change does not look like a large one.
+- **Files it wrote.** The files written in the folder of the run while it
+  was going, each with its size and time. One whose name ends as model
+  weights do has **Save as a Model**, which keeps it with this run as its
+  origin and signs it ([Models you can vouch for](#models-you-can-vouch-for)).
+  The list is a look at the folder and says so: a file another program
+  wrote there in that time is in it too.
+
+The GPU part was tried with a stand-in for `nvidia-smi`, and not on a
+machine with a GPU.
+
 **Summarise Dataset** reads a data file from start to end and shows what
 each column holds, how many rows lack a value, rows that are exact copies,
 how often each value of a column appears (the balance of the classes), and
@@ -192,6 +229,9 @@ Conversations are kept in their tab. Closing the tab ends them.
   install one (Continue) from the extension registry. That one is a
   separate project and needs a model you point it at.
 - Parquet files are not summarised yet.
+- What a run used of the machine is seen in looks every few seconds, not
+  measured without gaps, and only for the processes of the run. Power,
+  temperature, disk and network are not looked at.
 - A model is signed with a key kept in a file. Keys in a TPM or on a
   QUAC 100, and encrypted checkpoints, are not supported.
 - The signature of a model that somebody else signed can be checked once

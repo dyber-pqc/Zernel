@@ -22,7 +22,9 @@ const RUN = {
 test('the list of runs is read as zernel prints it', () => {
     const runs = cli.parseList(JSON.stringify({ schema: 1, runs: [RUN] }));
     assert.equal(runs.length, 1);
-    assert.deepEqual(runs[0], RUN);
+    // A zernel from before notes, tags and the looks at the machine says
+    // nothing of them, which reads as none.
+    assert.deepEqual(runs[0], { ...RUN, note: null, tags: [], usage: null });
 });
 
 test('an empty list is a list', () => {

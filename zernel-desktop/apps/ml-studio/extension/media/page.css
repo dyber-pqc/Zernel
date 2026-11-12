@@ -377,3 +377,114 @@ thead .value {
 tr.same {
     color: var(--quiet);
 }
+
+/* ------------------------------------------------- tags, note and files */
+
+.tags {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 10px;
+}
+
+.tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 4px 1px 9px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    font-size: 0.92em;
+}
+
+/* The cross that takes a tag off. Small, with room around it to hit. */
+button.tag-off {
+    min-width: 18px;
+    padding: 0 4px;
+    border: 0;
+    border-radius: 9px;
+    background: none;
+    color: var(--quiet);
+    line-height: 1.2;
+}
+
+button.tag-off:hover {
+    background: var(--vscode-toolbar-hoverBackground, var(--vscode-button-secondaryHoverBackground));
+    color: var(--vscode-foreground);
+}
+
+.note-text {
+    max-width: 80ch;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.said .actions {
+    margin-top: 6px;
+}
+
+.use-charts {
+    margin-top: 14px;
+}
+
+table.files {
+    width: auto;
+    min-width: min(100%, 44em);
+}
+
+table.files .path {
+    font-family: var(--mono);
+    font-weight: 400;
+    overflow-wrap: anywhere;
+}
+
+table.files .act {
+    padding-left: 18px;
+}
+
+table.files button {
+    white-space: nowrap;
+}
+
+/* Beside the code the page is narrow, and a table would break the name of
+   a file after every few letters. There each file is a block: its name on
+   a line of its own, and under it its size, its time and its button. */
+@media (max-width: 640px) {
+    table.files,
+    table.files tbody {
+        display: block;
+        min-width: 0;
+    }
+
+    table.files thead {
+        display: none;
+    }
+
+    table.files tr {
+        display: grid;
+        grid-template-columns: auto 1fr auto;
+        align-items: center;
+        gap: 2px 14px;
+        padding: 7px 0;
+        border-bottom: 1px solid var(--line);
+    }
+
+    table.files th,
+    table.files td {
+        padding: 0;
+        border: 0;
+    }
+
+    table.files .path {
+        grid-column: 1 / -1;
+    }
+
+    table.files td.value {
+        text-align: left;
+    }
+
+    table.files .act {
+        justify-self: end;
+    }
+}

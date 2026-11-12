@@ -4,6 +4,7 @@
 
 const vscode = require('vscode');
 const crypto = require('node:crypto');
+const path = require('node:path');
 const cli = require('./cli');
 const page = require('./page');
 
@@ -17,6 +18,7 @@ const page = require('./page');
  * @property {boolean} ready the page has loaded and asked for its content
  * @property {boolean} live a run shown is still going
  * @property {boolean} loading
+ * @property {import('./cli').RunDetail | null} detail the run as it was last read
  */
 
 const VIEW_TYPE = 'zernel.run';
@@ -70,7 +72,7 @@ class RunPanels {
      */
     adopt(panel, id, other) {
         /** @type {Entry} */
-        const entry = { panel, id, other, ready: false, live: false, loading: false };
+        const entry = { panel, id, other, ready: false, live: false, loading: false, detail: null };
         this.entries.set(key(id, other), entry);
         panel.webview.options = this.webviewOptions();
         panel.onDidDispose(() => this.entries.delete(key(id, other)));
@@ -123,7 +125,7 @@ class RunPanels {
 
     /**
      * @param {Entry} entry
-     * @param {{type?: string, id?: string}} message
+     * @param {{type?: string, id?: string, tag?: string, path?: string}} message
      */
     receive(entry, message) {
         // Messages come from the page. Only the two runs the page shows
@@ -148,6 +150,28 @@ class RunPanels {
                     vscode.window.setStatusBarMessage('Run ID copied', 2500);
                 });
                 break;
+            case 'addTag':
+                void vscode.commands.executeCommand('zernel.runs.tag', entry.id);
+                break;
+            case 'removeTag':
+                // Only a tag the run has can be taken off it.
+                if (typeof message.tag === 'string' && entry.detail?.run.tags.includes(message.tag)) {
+                    void vscode.commands.executeCommand('zernel.runs.untag', entry.id, message.tag);
+                }
+                break;
+            case 'editNote':
+                void vscode.commands.executeCommand('zernel.runs.note', entry.id);
+                break;
+            case 'saveModel': {
+                // Only a file the run is listed to have written, in the
+                // folder it was started in.
+                const detail = entry.detail;
+                const file = detail?.outputs?.files.find((f) => f.checkpoint && f.path === message.path);
+                if (detail?.cwd && file) {
+                    void vscode.commands.executeCommand('zernel.models.save', vscode.Uri.file(path.join(detail.cwd, ...file.path.split('/'))));
+                }
+                break;
+            }
             default:
                 break;
         }
@@ -165,6 +189,7 @@ class RunPanels {
         const binary = this.settings().cli;
         try {
             const first = await cli.showRun(binary, entry.id);
+            entry.detail = first;
             const second = entry.other ? await cli.showRun(binary, entry.other) : null;
             const content = second ? page.comparePage(first, second) : page.runPage(first);
             entry.live = content.live;

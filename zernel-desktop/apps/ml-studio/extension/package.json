@@ -39,7 +39,8 @@
     "onWebviewPanel:zernel.run",
     "onWebviewPanel:zernel.dataset",
     "onWebviewPanel:zernel.tools",
-    "onWebviewPanel:zernel.model"
+    "onWebviewPanel:zernel.model",
+    "onWebviewPanel:zernel.runsTable"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -213,6 +214,29 @@
         "category": "Zernel"
       },
       {
+        "command": "zernel.runs.table",
+        "title": "Open the Runs Table",
+        "category": "Zernel",
+        "icon": "$(table)"
+      },
+      {
+        "command": "zernel.runs.note",
+        "title": "Write a Note on a Run",
+        "category": "Zernel",
+        "icon": "$(note)"
+      },
+      {
+        "command": "zernel.runs.tag",
+        "title": "Tag a Run",
+        "category": "Zernel",
+        "icon": "$(tag)"
+      },
+      {
+        "command": "zernel.runs.untag",
+        "title": "Take a Tag off a Run",
+        "category": "Zernel"
+      },
+      {
         "command": "zernel.deleteRun",
         "title": "Delete Run",
         "category": "Zernel",
@@ -359,6 +383,11 @@
           "group": "navigation@1"
         },
         {
+          "command": "zernel.runs.table",
+          "when": "view == zernel.runs",
+          "group": "navigation@1"
+        },
+        {
           "command": "zernel.models.save",
           "when": "view == zernel.models",
           "group": "navigation@1"
@@ -439,6 +468,21 @@
           "command": "zernel.compareRuns",
           "when": "view == zernel.runs && viewItem =~ /^run/",
           "group": "1_open@3"
+        },
+        {
+          "command": "zernel.runs.note",
+          "when": "view == zernel.runs && viewItem =~ /^run/",
+          "group": "1_say@1"
+        },
+        {
+          "command": "zernel.runs.tag",
+          "when": "view == zernel.runs && viewItem =~ /^run/",
+          "group": "1_say@2"
+        },
+        {
+          "command": "zernel.runs.untag",
+          "when": "view == zernel.runs && viewItem =~ /^run/",
+          "group": "1_say@3"
         },
         {
           "command": "zernel.copyRunId",
@@ -708,12 +752,13 @@
           {
             "id": "zernel.start.read",
             "title": "Read and compare runs",
-            "description": "Every run is listed under Runs in the Zernel side bar. Open one to see its metrics over time, its settings and its log. Compare two to see what changed.\n[Show the runs](command:zernel.runs.focus)",
+            "description": "Every run is listed under Runs in the Zernel side bar. Open one to see its metrics over time, its settings, what it used of the machine and the files it wrote. The table sets all runs side by side, to order and filter. Tag the ones you want to find again.\n[Open the runs table](command:zernel.runs.table)",
             "media": {
               "markdown": "media/walkthrough/read.md"
             },
             "completionEvents": [
-              "onView:zernel.runs"
+              "onView:zernel.runs",
+              "onCommand:zernel.runs.table"
             ]
           },
           {

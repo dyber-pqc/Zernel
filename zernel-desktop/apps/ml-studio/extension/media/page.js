@@ -150,6 +150,63 @@
         return section;
     }
 
+    /**
+     * The tags and the note of a run, with the buttons that change them.
+     * @param {NonNullable<Page['said']>} said
+     * @param {string} id
+     */
+    function saidBlock(said, id) {
+        const tags = el('div', { class: 'tags' });
+        for (const tag of said.tags) {
+            const off = button('\u00d7', { type: 'removeTag', id, tag });
+            off.className = 'tag-off';
+            off.setAttribute('aria-label', `Take off the tag ${tag}`);
+            tags.appendChild(el('span', { class: 'tag' }, [document.createTextNode(tag), off]));
+        }
+        tags.appendChild(button('Add a Tag', { type: 'addTag', id }));
+        return el('section', { class: 'said' }, [
+            el('h3', { text: 'Tags and note' }),
+            tags,
+            said.note ? el('p', { class: 'note-text', text: said.note }) : el('p', { class: 'quiet', text: 'No note. A note is yours: what you tried, and what you made of it.' }),
+            el('div', { class: 'actions' }, [button(said.note ? 'Edit the Note' : 'Write a Note', { type: 'editNote', id })]),
+        ]);
+    }
+
+    /**
+     * The files a run wrote.
+     * @param {NonNullable<Page['files']>} files
+     * @param {string} id
+     */
+    function filesBlock(files, id) {
+        const section = el('section', {}, [el('h3', { text: 'Files it wrote' }), el('p', { class: 'quiet', text: files.note })]);
+        if (files.rows.length === 0) {
+            return section;
+        }
+        const head = el('tr');
+        for (const [column, numeric] of /** @type {[string, boolean][]} */ ([
+            ['File', false],
+            ['Size', true],
+            ['Written', false],
+            ['', false],
+        ])) {
+            const th = el('th', { text: column, class: numeric ? 'value' : '' });
+            th.setAttribute('scope', 'col');
+            head.appendChild(th);
+        }
+        const body = el('tbody');
+        for (const row of files.rows) {
+            const name = el('th', { text: row.path, class: 'path' });
+            name.setAttribute('scope', 'row');
+            const save = row.canSave ? button('Save as a Model', { type: 'saveModel', id, path: row.path }) : null;
+            if (save) {
+                save.setAttribute('aria-label', `Save ${row.path} as a model`);
+            }
+            body.appendChild(el('tr', {}, [name, el('td', { text: row.size, class: 'value' }), el('td', { text: row.written }), el('td', { class: 'act' }, [save])]));
+        }
+        section.appendChild(el('table', { class: 'files' }, [el('thead', {}, [head]), body]));
+        return section;
+    }
+
     /** @param {Chart} chart */
     function latestText(chart) {
         if (chart.lines.length === 1) {
@@ -164,7 +221,7 @@
         const readout = el('div', { class: 'readout', text: ' ' });
         const svg = /** @type {SVGSVGElement} */ (svgEl('svg', { height: CHART_HEIGHT, role: 'img' }));
         const card = el('div', { class: 'chart' }, [
-            el('div', { class: 'chart-head' }, [el('span', { class: 'name', text: chart.name }), value]),
+            el('div', { class: 'chart-head' }, [el('span', { class: 'name', text: chart.title ?? chart.name }), value]),
             /** @type {any} */ (svg),
             readout,
         ]);
@@ -179,13 +236,13 @@
         if (width <= 0) {
             return;
         }
-        const at = charting.layout({ lines: chart.lines, axis: chart.axis, width, height: CHART_HEIGHT });
+        const at = charting.layout({ lines: chart.lines, axis: chart.axis, width, height: CHART_HEIGHT, fromZero: chart.fromZero === true });
         svg.replaceChildren();
         svg.setAttribute('width', String(at.width));
         svg.setAttribute('viewBox', `0 0 ${at.width} ${at.height}`);
         svg.setAttribute(
             'aria-label',
-            `${chart.name} against ${at.xTitle}. Last value: ${latestText(chart).replace(/\s+/g, ' ')}.`,
+            `${chart.title ?? chart.name} against ${at.xTitle}. Last value: ${latestText(chart).replace(/\s+/g, ' ')}.`,
         );
 
         for (const tick of at.yTicks) {
@@ -298,25 +355,40 @@
 
         // Charts are kept by name: one that is already on the page is
         // redrawn in place, so a run in progress updates without a jump.
-        let grid = /** @type {HTMLElement | null} */ (root.querySelector('.charts'));
+        // Asked for by a name of its own: the grid of what the run used of
+        // the machine is a grid of charts too, and can be on the page
+        // before this one is, when a run is looked at before it prints.
+        let grid = /** @type {HTMLElement | null} */ (root.querySelector('.metric-charts'));
         if (!grid) {
-            grid = el('div', { class: 'charts' });
+            grid = el('div', { class: 'charts metric-charts' });
         }
-        const wanted = new Set(page.charts.map((c) => c.name));
+        // What the run used of the machine has charts of its own, in a
+        // grid of their own, kept and redrawn the same way.
+        let useGrid = /** @type {HTMLElement | null} */ (root.querySelector('.use-charts'));
+        if (!useGrid) {
+            useGrid = el('div', { class: 'charts use-charts' });
+        }
+        const useCharts = page.use ? page.use.charts : [];
+        const wanted = new Set([...page.charts, ...useCharts].map((c) => c.name));
         for (const [name, entry] of cards) {
             if (!wanted.has(name)) {
                 entry.card.remove();
                 cards.delete(name);
             }
         }
-        for (const chart of page.charts) {
-            let entry = cards.get(chart.name);
-            if (!entry) {
-                entry = chartCard(chart);
-                cards.set(chart.name, entry);
+        for (const [charts, into] of /** @type {[Chart[], HTMLElement][]} */ ([
+            [page.charts, grid],
+            [useCharts, useGrid],
+        ])) {
+            for (const chart of charts) {
+                let entry = cards.get(chart.name);
+                if (!entry) {
+                    entry = chartCard(chart);
+                    cards.set(chart.name, entry);
+                }
+                entry.chart = chart;
+                into.appendChild(entry.card);
             }
-            entry.chart = chart;
-            grid.appendChild(entry.card);
         }
 
         const chartSection = el('section', {}, [el('h3', { text: page.mode === 'compare' ? 'Metrics over the runs' : 'Metrics over the run' })]);
@@ -350,12 +422,33 @@
                 ]),
             );
         }
+        if (page.said) {
+            sections.push(saidBlock(page.said, page.heads[0].id));
+        }
         sections.push(chartSection);
         // A run without any metric has been told so once, above the charts.
         if (page.metrics.rows.length > 0) {
             sections.push(tableBlock('Last values', page.metrics));
         }
         sections.push(tableBlock('Settings', page.settings));
+        if (page.use) {
+            const use = el('section', {}, [el('h3', { text: 'What it used of the machine' })]);
+            if (page.use.facts.length > 0) {
+                const facts = el('dl', { class: 'facts' });
+                for (const [label, value] of page.use.facts) {
+                    facts.appendChild(el('div', {}, [el('dt', { text: label }), el('dd', { text: value, title: value })]));
+                }
+                use.appendChild(facts);
+            }
+            if (page.use.charts.length > 0) {
+                use.appendChild(useGrid);
+            }
+            use.appendChild(el('p', { class: 'quiet note', text: page.use.note }));
+            sections.push(use);
+        }
+        if (page.files) {
+            sections.push(filesBlock(page.files, page.heads[0].id));
+        }
         root.replaceChildren(...sections);
         drawAll();
     }

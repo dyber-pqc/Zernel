@@ -193,7 +193,10 @@
 
     /**
      * Where everything of one chart goes.
-     * @param {{lines: XY[][], axis: 'step' | 'epoch' | 'time', width: number, height: number}} input
+     * @param {{lines: XY[][], axis: 'step' | 'epoch' | 'time', width: number, height: number, fromZero?: boolean}} input
+     *   `fromZero` draws the values from zero up: for an amount, such as
+     *   memory in use, where a chart that starts just under the lowest
+     *   reading would make a small change look like a large one.
      */
     function layout(input) {
         const pad = { left: 52, right: 14, top: 8, bottom: 40 };
@@ -219,6 +222,9 @@
             xMax = 1;
             yMin = 0;
             yMax = 1;
+        }
+        if (input.fromZero && yMin > 0) {
+            yMin = 0;
         }
 
         const time = input.axis === 'time' ? timeUnit(xMax) : { unit: '', per: 1 };
