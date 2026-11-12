@@ -4,11 +4,14 @@
 
 const vscode = require('vscode');
 const chat = require('./chat');
+const ollama = require('./ollama');
 
 /**
  * @typedef {import('./chat').Endpoint} Endpoint
- * @typedef {{endpoint: Endpoint, configured: boolean, models: string[], problem: string | null}} Server
- * @typedef {{kind: 'server', server: Server} | {kind: 'model', server: Server, model: string}} Row
+ * @typedef {{endpoint: Endpoint, configured: boolean, models: string[], problem: string | null, ollama?: string | null}} Server
+ *   `ollama` is the version of the Ollama behind the server when it is one
+ *   and runs on this machine, which is where models can be fetched for it.
+ * @typedef {{kind: 'server', server: Server} | {kind: 'model', server: Server, model: string} | {kind: 'fetch', server: Server}} Row
  */
 
 /**
@@ -39,7 +42,15 @@ class ServersView {
     refresh() {
         this.reading ??= (async () => {
             try {
-                this.servers = await chat.discover(this.configured(), this.keyFor);
+                /** @type {Server[]} */
+                const servers = await chat.discover(this.configured(), this.keyFor);
+                await Promise.all(
+                    servers.map(async (server) => {
+                        const origin = server.problem === null ? ollama.localOrigin(server.endpoint.url) : null;
+                        server.ollama = origin ? await ollama.version(origin) : null;
+                    }),
+                );
+                this.servers = servers;
                 setStatus(this.servers.length === 0 ? 'none' : 'listed');
             } finally {
                 this.reading = null;
@@ -56,24 +67,39 @@ class ServersView {
         return this.servers.filter((server) => server.problem === null && server.models.length > 0);
     }
 
+    /** The Ollama on this machine, if one answers. */
+    localOllama() {
+        return this.servers.find((server) => server.ollama) ?? null;
+    }
+
     /** @param {Row} row */
     getTreeItem(row) {
+        if (row.kind === 'fetch') {
+            const item = new vscode.TreeItem('Fetch a model', vscode.TreeItemCollapsibleState.None);
+            item.id = `${row.server.endpoint.url}#fetch`;
+            item.iconPath = new vscode.ThemeIcon('cloud-download');
+            item.contextValue = 'chatFetch';
+            item.tooltip = 'This Ollama has no models yet. Fetch one from its library by name.';
+            item.command = { command: 'zernel.servers.pullModel', title: 'Fetch a Model', arguments: [{ kind: 'server', server: row.server }] };
+            return item;
+        }
         if (row.kind === 'model') {
             const item = new vscode.TreeItem(row.model, vscode.TreeItemCollapsibleState.None);
             item.id = `${row.server.endpoint.url}#${row.model}`;
             item.iconPath = new vscode.ThemeIcon('comment-discussion');
-            item.contextValue = 'chatModel';
+            item.contextValue = row.server.ollama ? 'chatModel.ollama' : 'chatModel';
             item.tooltip = `Open a conversation with ${row.model}. ${chat.destination(row.server.endpoint)}`;
             item.command = { command: 'zernel.chat.open', title: 'Open Conversation', arguments: [row] };
             return item;
         }
         const { endpoint, problem, models, configured } = row.server;
+        const fetchable = problem === null && Boolean(row.server.ollama);
         const item = new vscode.TreeItem(
             endpoint.name,
-            problem === null && models.length > 0 ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.None,
+            problem === null && (models.length > 0 || fetchable) ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.None,
         );
         item.id = endpoint.url;
-        item.contextValue = configured ? 'chatServer.added' : 'chatServer.found';
+        item.contextValue = `${configured ? 'chatServer.added' : 'chatServer.found'}${fetchable ? '.ollama' : ''}`;
         if (problem !== null) {
             item.description = 'not answering';
             item.iconPath = new vscode.ThemeIcon('warning', new vscode.ThemeColor('list.warningForeground'));
@@ -102,6 +128,9 @@ class ServersView {
             return this.servers.map((server) => ({ kind: 'server', server }));
         }
         if (parent.kind === 'server') {
+            if (parent.server.models.length === 0 && parent.server.problem === null && parent.server.ollama) {
+                return [{ kind: 'fetch', server: parent.server }];
+            }
             return parent.server.models.map((model) => ({ kind: 'model', server: parent.server, model }));
         }
         return [];

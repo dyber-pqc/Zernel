@@ -29,7 +29,7 @@ const format = require('./format');
  *
  * @typedef {Object} Chart
  * @property {string} name
- * @property {'step' | 'time'} axis
+ * @property {'step' | 'epoch' | 'time'} axis
  * @property {string[]} latest the last value of each line, as text
  * @property {[number, number][][]} lines one per run
  *

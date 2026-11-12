@@ -19,6 +19,8 @@ Everything is in the **Zernel ML Studio** pane.
 | Models | Checkpoints kept with `zernel model save` | `zernel model list --json` |
 | Model servers | Servers that answer on this machine or were added, and their models | The servers |
 
+The ML tools page, below, is not a list of the pane but a page of its own.
+
 **Run File as Experiment** starts the open Python file with `zernel run`
 in the terminal and opens the page of the run beside the code. The page
 draws every metric over the run while it is going, lists the last values
@@ -44,6 +46,44 @@ can be continued with another model to compare them.
 
 Notebooks (`.ipynb`) open in the editor. Their kernel is the one of the
 system (`python3-ipykernel`), which the Zernel ML environment can see.
+
+## Setting up without a terminal
+
+**ML Tools** (in the Command Palette, in the guide, and behind the tools
+button above the Runs list) opens a page of the tools `zernel install`
+knows, in groups, each with its state in words and one button: Install or
+Remove. The button starts `zernel install` in a tab of the terminal
+panel, where what it prints can be read, and the page shows the tool as
+being worked on until it ends. One tool is worked on at a time. A tool
+that is of use only with an NVIDIA GPU asks before it is installed on a
+machine without one. The page decides nothing itself: what there is and
+in which state is what `zernel install --list --json` says.
+
+**Install Ollama on this machine**, where no model server answers, does
+the same for the model server. Under the Ollama of this machine, on the
+page and in the Model servers list, **Fetch a model** asks for a name,
+has Ollama fetch it and shows how far it is, with a way to stop. A model
+can be removed again. This speaks Ollama's own API, and only to an Ollama
+on this machine: a server somewhere else is its owner's to fill.
+
+**New ML Project** asks for a name, runs `zernel init` in
+`~/zernel-projects` or a folder you choose, and opens the new folder with
+its training script. The editor opens a folder it has not seen before in
+Restricted Mode, and by itself shows no more than a thin bar at the top.
+The answer is the user's to give and an extension cannot give it, so ML
+Studio asks for it in the window of a project it has just made, with the
+editor's own question and the reason in plain words: one click. That
+question is an API of the editor that is still a proposal
+(`workspaceTrust`), which the editor allows to extensions that come with
+it. Where it is not allowed, a notice leads to the editor's trust page
+instead. Once the folder is trusted, ML Studio brings the script to the
+front and asks for the arguments to run it with, the same question as
+Run File as Experiment. The question stays until it is answered or
+dismissed: a notice in its place was gone after a few seconds, and was
+missed on the booted image.
+
+The charts of a run are drawn against steps where the script counts
+steps, against epochs where it counts those, and against time otherwise.
 
 ## Python and the Zernel ML environment
 

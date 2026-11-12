@@ -242,3 +242,25 @@ test('a run that failed shows the end of its log, and only such a run', () => {
     const done = page.runPage({ run: RUN, logPath: '/x/output.log', logTail: tail, seriesTotal: 0, series: [] });
     assert.deepEqual(done.logEnd, []);
 });
+
+test('a script that counts epochs and no steps has its metrics drawn against epochs', () => {
+    const epochs = [
+        { t: 0.01, values: { epoch: 1, loss: 0.9 } },
+        { t: 0.02, values: { epoch: 2, loss: 0.6 } },
+        { t: 0.03, values: { epoch: 3, loss: 0.5 } },
+    ];
+    assert.equal(chart.axisFor([epochs], 'loss'), 'epoch');
+    assert.deepEqual(chart.extract(epochs, 'loss', 'epoch'), [
+        [1, 0.9],
+        [2, 0.6],
+        [3, 0.5],
+    ]);
+    // Steps come first where a script counts both.
+    const both = epochs.map((point, i) => ({ t: point.t, values: { ...point.values, step: (i + 1) * 100 } }));
+    assert.equal(chart.axisFor([both], 'loss'), 'step');
+    // One run without epochs sends both back to time, which every reading has.
+    const timed = [{ t: 1, values: { loss: 0.4 } }];
+    assert.equal(chart.axisFor([epochs, timed], 'loss'), 'time');
+    const at = chart.layout({ lines: [chart.extract(epochs, 'loss', 'epoch')], axis: 'epoch', width: 600, height: 240 });
+    assert.equal(at.xTitle, 'epoch');
+});

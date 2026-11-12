@@ -4,6 +4,10 @@ A model is served by a program such as Ollama, vLLM or llama.cpp. ML Studio
 looks for these on this machine and lists what answers under **Model
 servers**. A model you fine-tuned and serve appears there like any other.
 
+With none on this machine yet, **Install Ollama on this machine** in that
+list sets one up for you alone. **Fetch a model** then gets a model for it
+by name, and shows how far the download is.
+
 Open a conversation to:
 
 - give the model instructions (the system message) and see how it follows them

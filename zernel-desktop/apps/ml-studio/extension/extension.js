@@ -14,6 +14,7 @@
 
 const vscode = require('vscode');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const pyenv = require('./src/pyenv');
 const cli = require('./src/cli');
@@ -28,6 +29,11 @@ const { ServersView } = require('./src/serversView');
 const { ChatPanels } = require('./src/chatPanel');
 const { DatasetsView, EXTENSIONS: DATA_EXTENSIONS, PATTERN: DATA_PATTERN, isDataFile } = require('./src/datasetsView');
 const { DatasetPanels, VIEW_TYPE: DATASET_VIEW_TYPE } = require('./src/datasetPanel');
+const ollama = require('./src/ollama');
+const { ToolsView } = require('./src/toolsView');
+const { ToolsPanel, VIEW_TYPE: TOOLS_VIEW_TYPE } = require('./src/toolsPanel');
+const { tilde: tildeIn } = require('./src/toolsPage');
+const { runInPanel } = require('./src/processPanel');
 
 /** How often things are read again, in ms. */
 const EVERY = {
@@ -38,6 +44,7 @@ const EVERY = {
     gpusIdle: 30000,
     models: 30000,
     servers: 20000,
+    tools: 60000,
     mlEnvironment: 6000,
 };
 
@@ -105,6 +112,11 @@ function activate(context) {
     const dataWatcher = vscode.workspace.createFileSystemWatcher(DATA_PATTERN, false, true, false);
     dataWatcher.onDidCreate(() => void datasets.refresh());
     dataWatcher.onDidDelete(() => void datasets.refresh());
+
+    const tools = new ToolsView(settings, output);
+    const toolsPanel = new ToolsPanel(context, tools, servers);
+    /** A path with the home folder written as ~. @param {string} file */
+    const tilde = (file) => tildeIn(file, os.homedir());
 
     /**
      * Makes the Zernel ML environment the interpreter of this folder, once:
@@ -214,6 +226,10 @@ function activate(context) {
         if (serversTree.visible && now - servers.readAt >= EVERY.servers) {
             void servers.refresh();
         }
+        // Tools change when something is installed, here or in a terminal.
+        if (toolsPanel.visible() && tools.busy === null && now - tools.readAt >= EVERY.tools) {
+            void tools.refresh();
+        }
         panels.refreshLive();
     };
     const timer = setInterval(tick, EVERY.tick);
@@ -224,6 +240,9 @@ function activate(context) {
         void gpus.refresh();
         void servers.refresh();
         void datasets.refresh();
+        if (toolsPanel.visible()) {
+            void tools.refresh();
+        }
         panels.refreshAll();
     };
 
@@ -270,6 +289,9 @@ function activate(context) {
         const remembered = `args:${target.toString()}`;
         const typed = await vscode.window.showInputBox({
             title: `Run ${script} as an experiment`,
+            // It stays open when something else takes the focus, as the
+            // editor's own pages do right after a folder is trusted.
+            ignoreFocusOut: true,
             prompt: 'Arguments for the script. Named ones, such as --lr 0.001, are recorded as the settings of the run. Leave empty for none.',
             placeHolder: '--epochs 10 --lr 0.001',
             value: context.workspaceState.get(remembered, ''),
@@ -670,6 +692,359 @@ function activate(context) {
         await servers.refresh();
     };
 
+    // --------------------------------------------- fetching models
+
+    /**
+     * Has the Ollama on this machine fetch a model, and shows how far it is.
+     * @param {unknown} [target] the row of a server, or nothing
+     */
+    const pullModel = async (target) => {
+        const row = /** @type {any} */ (target);
+        if (!row?.server) {
+            await servers.refresh();
+        }
+        /** @type {import('./src/serversView').Server | null} */
+        const server = row?.server?.ollama ? row.server : servers.localOllama();
+        const origin = server ? ollama.localOrigin(server.endpoint.url) : null;
+        if (!server || !origin) {
+            const answer = await vscode.window.showInformationMessage(
+                'Fetching a model needs Ollama on this machine.',
+                { modal: true, detail: 'No Ollama is answering here. ML Studio can install it for you alone, without administrator rights: it downloads about 1.5 GB.' },
+                'Install Ollama',
+            );
+            if (answer) {
+                await installTool('ollama');
+            }
+            return;
+        }
+        const model = await vscode.window.showInputBox({
+            title: 'Fetch a model for Ollama',
+            prompt: 'The name of a model in the Ollama library, with its size after a colon where it comes in several. The library is at ollama.com/library.',
+            placeHolder: 'smollm2:135m',
+            ignoreFocusOut: true,
+            validateInput: (value) => (value === '' || ollama.MODEL_NAME.test(value.trim()) ? null : 'A model name looks like smollm2:135m'),
+        });
+        const name = model?.trim();
+        if (!name) {
+            return;
+        }
+        try {
+            await vscode.window.withProgress(
+                { location: vscode.ProgressLocation.Notification, title: `Fetching ${name}`, cancellable: true },
+                async (progress, token) => {
+                    const stop = new AbortController();
+                    token.onCancellationRequested(() => stop.abort());
+                    let shown = 0;
+                    await ollama.pull(origin, name, {
+                        signal: stop.signal,
+                        onProgress: (at) => {
+                            if (at.fraction === null) {
+                                progress.report({ message: at.status });
+                                return;
+                            }
+                            const percent = Math.floor(at.fraction * 100);
+                            progress.report({ increment: percent - shown, message: `${percent}% of ${ollama.size(at.totalBytes)}` });
+                            shown = percent;
+                        },
+                    });
+                },
+            );
+        } catch (error) {
+            if (!(error instanceof ollama.OllamaError && error.kind === 'stopped')) {
+                void vscode.window.showErrorMessage(say(error));
+            }
+            await servers.refresh();
+            return;
+        }
+        await servers.refresh();
+        const answer = await vscode.window.showInformationMessage(`${name} is ready.`, 'Talk to It');
+        if (answer) {
+            chats.start(server.endpoint, name);
+        }
+    };
+
+    /** @param {unknown} [target] the row of a model of the Ollama on this machine */
+    const removeModel = async (target) => {
+        const row = /** @type {any} */ (target);
+        const origin = row?.kind === 'model' && row.server?.ollama ? ollama.localOrigin(row.server.endpoint.url) : null;
+        if (!origin || typeof row.model !== 'string') {
+            return;
+        }
+        const answer = await vscode.window.showWarningMessage(
+            `Remove ${row.model} from Ollama?`,
+            { modal: true, detail: 'The model is deleted from this machine. It can be fetched again.' },
+            'Remove',
+        );
+        if (answer !== 'Remove') {
+            return;
+        }
+        try {
+            await ollama.remove(origin, row.model);
+        } catch (error) {
+            void vscode.window.showErrorMessage(say(error));
+        }
+        await servers.refresh();
+    };
+
+    // ------------------------------------------------------ ML tools
+
+    /**
+     * Runs `zernel install` in a tab of the terminal panel, one at a time.
+     * @param {string} name
+     * @param {string[]} extra further arguments
+     * @returns {Promise<number | null>} the exit code, or null when it did not run to an end
+     */
+    const zernelInstall = async (name, extra) => {
+        if (tools.busy !== null) {
+            void vscode.window.showInformationMessage(`${tools.busy} is still being worked on. Wait for it to finish, then try again.`);
+            return null;
+        }
+        tools.setBusy(name);
+        let code = null;
+        try {
+            code = await runInPanel(`zernel install ${[...extra, name].join(' ')}`, settings().cli, ['install', ...extra, name]);
+        } finally {
+            tools.setBusy(null);
+        }
+        await tools.refresh();
+        // A new environment is made the interpreter without waiting for the next look.
+        mlEnvironment.lookedAt = 0;
+        void chooseMlEnvironment();
+        return code;
+    };
+
+    /**
+     * Installs a tool for the user: the one of a row, the one named, or
+     * one picked from those that are not installed.
+     * @param {unknown} [target]
+     */
+    const installTool = async (target) => {
+        if (tools.found === null) {
+            await tools.refresh();
+        }
+        let name = typeof target === 'string' ? target : typeof (/** @type {any} */ (target)?.name) === 'string' ? /** @type {any} */ (target).name : null;
+        if (!name) {
+            const missing = (tools.found?.tools ?? []).filter((tool) => !tool.installed);
+            if (missing.length === 0) {
+                void vscode.window.showInformationMessage(tools.found ? 'Every ML tool of the list is installed.' : 'The ML tools could not be listed. Is zernel on this machine?');
+                return;
+            }
+            const picked = await vscode.window.showQuickPick(
+                missing.map((tool) => ({ label: tool.name, description: cli.toolState(tool, tools.found?.nvidiaGpu ?? 'none'), detail: tool.summary })),
+                { title: 'Install an ML tool', placeHolder: 'A tool to install for you alone', matchOnDetail: true },
+            );
+            if (!picked) {
+                return;
+            }
+            name = picked.label;
+        }
+        const tool = tools.find(name);
+        if (!tool) {
+            void vscode.window.showInformationMessage(`${name} is not a tool zernel install knows on this machine.`);
+            return;
+        }
+        if (tool.installed && tool.running !== false) {
+            void vscode.window.showInformationMessage(`${tool.name} is already installed.`);
+            return;
+        }
+        /** @type {string[]} */
+        const extra = [];
+        if (tool.needsNvidiaGpu && tools.found?.nvidiaGpu !== 'working') {
+            const answer = await vscode.window.showWarningMessage(
+                `${tool.name} is of use only with an NVIDIA GPU, and none was found on this machine.`,
+                { modal: true, detail: 'It can be installed all the same. It is a large download.' },
+                'Install Anyway',
+            );
+            if (answer !== 'Install Anyway') {
+                return;
+            }
+            extra.push('--build', 'cuda');
+        }
+        const code = await zernelInstall(tool.name, extra);
+        if (code === null) {
+            return;
+        }
+        if (code !== 0) {
+            void vscode.window.showErrorMessage(`${tool.name} was not installed. The terminal says why.`);
+            return;
+        }
+        if (tool.kind === 'server') {
+            await servers.refresh();
+            const local = servers.localOllama();
+            if (local && local.models.length === 0) {
+                const answer = await vscode.window.showInformationMessage(`${tool.name} is running on this machine. It has no models yet.`, 'Fetch a Model');
+                if (answer) {
+                    await pullModel({ kind: 'server', server: local });
+                }
+            }
+            return;
+        }
+        vscode.window.setStatusBarMessage(`$(check) ${tool.name} is installed`, 6000);
+    };
+
+    /** @param {unknown} [target] the row of an installed tool */
+    const removeTool = async (target) => {
+        const name = typeof (/** @type {any} */ (target)?.name) === 'string' ? /** @type {any} */ (target).name : null;
+        const tool = name ? tools.find(name) : null;
+        if (!tool) {
+            return;
+        }
+        const detail =
+            tool.kind === 'server'
+                ? 'Its service is stopped and the program removed. Models it fetched stay on this machine.'
+                : 'It is taken out of your ML environment. Packages it brought along stay.';
+        const answer = await vscode.window.showWarningMessage(`Remove ${tool.name}?`, { modal: true, detail }, 'Remove');
+        if (answer !== 'Remove') {
+            return;
+        }
+        const code = await zernelInstall(tool.name, ['--remove']);
+        if (code !== null && code !== 0) {
+            void vscode.window.showErrorMessage(`${tool.name} was not removed. The terminal says why.`);
+        }
+        if (tool.kind === 'server') {
+            await servers.refresh();
+        }
+    };
+
+    // --------------------------------------------------- new project
+
+    /** Where "a project was just made here" is kept until its window opens. */
+    const NEW_PROJECT = 'zernel.newProject';
+    const PROJECTS_FOLDER = 'zernel.projectsFolder';
+
+    /**
+     * Makes a project folder with `zernel init` and opens it. The editor
+     * then asks whether the folder is trusted: that question is the
+     * editor's own and cannot be answered for the user.
+     */
+    const newProject = async () => {
+        const typed = await vscode.window.showInputBox({
+            title: 'New ML project (1 of 2)',
+            prompt: 'A name for the project. It becomes a folder with a training script that runs as it is.',
+            placeHolder: 'my-experiment',
+            ignoreFocusOut: true,
+            validateInput: (value) =>
+                value === '' || cli.PROJECT_NAME.test(value) ? null : 'Letters, digits, dots, dashes and underscores, starting with a letter or a digit.',
+        });
+        if (!typed) {
+            return;
+        }
+        const usual = context.globalState.get(PROJECTS_FOLDER, path.join(os.homedir(), 'zernel-projects'));
+        const place = await vscode.window.showQuickPick(
+            [
+                { label: `$(folder) ${tilde(usual)}`, description: 'The folder for your projects', parent: /** @type {string | null} */ (usual) },
+                { label: '$(folder-opened) Choose another folder', description: '', parent: null },
+            ],
+            { title: 'New ML project (2 of 2)', placeHolder: `Where the folder ${typed} goes`, ignoreFocusOut: true },
+        );
+        if (!place) {
+            return;
+        }
+        let parent = place.parent;
+        if (!parent) {
+            const chosen = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, canSelectMany: false, openLabel: 'Put the Project Here' });
+            if (!chosen?.[0]) {
+                return;
+            }
+            parent = chosen[0].fsPath;
+        }
+        const project = path.join(parent, typed);
+        if (fs.existsSync(project)) {
+            void vscode.window.showErrorMessage(`${tilde(project)} is already there. Choose another name.`);
+            return;
+        }
+        try {
+            await fs.promises.mkdir(parent, { recursive: true });
+            await cli.initProject(settings().cli, parent, typed);
+        } catch (error) {
+            void vscode.window.showErrorMessage(`The project could not be made: ${say(error)}`);
+            return;
+        }
+        await context.globalState.update(PROJECTS_FOLDER, parent);
+        await context.globalState.update(NEW_PROJECT, { path: project, at: Date.now() });
+        await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(project), { forceNewWindow: false });
+    };
+
+    /**
+     * In the window of a project that was just made: opens its training
+     * script and, once the folder is trusted, asks for the arguments to run
+     * it with. That question stays until it is answered or dismissed. A
+     * notice would be gone after a few seconds, and the guide of the editor
+     * may have come back in front of the script by then.
+     */
+    const greetNewProject = async () => {
+        /** @type {{path?: string, at?: number} | undefined} */
+        const made = context.globalState.get(NEW_PROJECT);
+        const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        if (!made?.path || !folder || !pyenv.samePath(made.path, folder)) {
+            return;
+        }
+        await context.globalState.update(NEW_PROJECT, undefined);
+        if (Date.now() - (made.at ?? 0) > 10 * 60 * 1000) {
+            return;
+        }
+        const script = vscode.Uri.file(path.join(folder, 'train.py'));
+        try {
+            await vscode.window.showTextDocument(script, { preview: false });
+        } catch {
+            return;
+        }
+        const offer = async () => {
+            try {
+                await vscode.window.showTextDocument(script, { preview: false });
+            } catch {
+                return;
+            }
+            await runFile(script);
+        };
+        if (vscode.workspace.isTrusted) {
+            void offer();
+            return;
+        }
+        const once = vscode.workspace.onDidGrantWorkspaceTrust(() => {
+            once.dispose();
+            void offer();
+        });
+        context.subscriptions.push(once);
+        void askForTrust(path.basename(folder));
+    };
+
+    /**
+     * Asks the user to trust a folder ML Studio has just made for them.
+     *
+     * The editor opens a folder it has not seen before in Restricted Mode,
+     * and on its own shows no more than a thin bar at the top. The answer
+     * is the user's to give, so it is asked for here, once, in plain
+     * words. The editor's own question is used where this editor lets an
+     * extension that comes with it ask (an API that is still a proposal).
+     * Where it does not, a notice leads to the editor's trust page.
+     * @param {string} name
+     */
+    const askForTrust = async (name) => {
+        /** @type {any} */
+        const workspace = vscode.workspace;
+        if (typeof workspace.requestWorkspaceTrust === 'function') {
+            try {
+                await workspace.requestWorkspaceTrust({
+                    message: `ML Studio made the folder "${name}" for you a moment ago. Trusting it lets its training script run.`,
+                });
+                return;
+            } catch {
+                // Not allowed here: asked the other way, below.
+            }
+        }
+        if (vscode.workspace.isTrusted) {
+            return;
+        }
+        const answer = await vscode.window.showInformationMessage(
+            `${name} is open in Restricted Mode, like every folder the editor has not seen before. Trust it to run its script.`,
+            'Trust This Folder',
+        );
+        if (answer) {
+            await vscode.commands.executeCommand('workbench.trust.manage');
+        }
+    };
+
     // ------------------------------------------------------ datasets
 
     /** @param {unknown} [target] a file from a list or a menu */
@@ -699,6 +1074,19 @@ function activate(context) {
         serversTree,
         datasetsTree,
         dataWatcher,
+        vscode.commands.registerCommand('zernel.tools.open', () => toolsPanel.open()),
+        vscode.window.registerWebviewPanelSerializer(TOOLS_VIEW_TYPE, {
+            /** @param {vscode.WebviewPanel} panel */
+            async deserializeWebviewPanel(panel) {
+                toolsPanel.adopt(panel);
+            },
+        }),
+        vscode.commands.registerCommand('zernel.tools.install', installTool),
+        vscode.commands.registerCommand('zernel.tools.installOllama', () => installTool('ollama')),
+        vscode.commands.registerCommand('zernel.tools.remove', removeTool),
+        vscode.commands.registerCommand('zernel.servers.pullModel', pullModel),
+        vscode.commands.registerCommand('zernel.servers.removeModel', removeModel),
+        vscode.commands.registerCommand('zernel.newProject', newProject),
         vscode.commands.registerCommand('zernel.chat.open', openChat),
         vscode.commands.registerCommand('zernel.chat.addServer', addServer),
         vscode.commands.registerCommand('zernel.chat.removeServer', removeServer),
@@ -783,6 +1171,7 @@ function activate(context) {
     void models.refresh();
     void datasets.refresh();
     void chooseMlEnvironment();
+    void greetNewProject();
 
     // The first time the editor is started with ML Studio in it, show what
     // it adds. Once: after that the guide is under Help, Get Started.

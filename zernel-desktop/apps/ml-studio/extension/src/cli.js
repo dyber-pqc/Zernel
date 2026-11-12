@@ -408,18 +408,137 @@ async function deleteRun(binary, id) {
     await run(binary, ['exp', 'delete', id]);
 }
 
+/**
+ * @typedef {Object} Tool
+ * @property {string} name what `zernel install` calls it
+ * @property {string} summary
+ * @property {'python' | 'server'} kind
+ * @property {boolean} installed
+ * @property {string | null} version
+ * @property {boolean | null} running servers only: whether it answers now
+ * @property {boolean} needsNvidiaGpu of use only with an NVIDIA GPU
+ */
+
+/**
+ * @typedef {Object} Tools
+ * @property {{path: string, exists: boolean, python: string, pythonVersion: string | null, source: string}} environment
+ * @property {'working' | 'no_driver' | 'none'} nvidiaGpu
+ * @property {Tool[]} tools
+ */
+
+/**
+ * @param {string} output what `zernel install --list --json` printed
+ * @returns {Tools}
+ */
+function parseTools(output) {
+    const json = parseEnvelope(output, 'the list of tools');
+    if (!Array.isArray(json.tools)) {
+        throw new CliError('format', 'The answer of zernel has no list of tools.');
+    }
+    /** @type {Tool[]} */
+    const tools = [];
+    for (const raw of json.tools) {
+        if (raw === null || typeof raw !== 'object') {
+            continue;
+        }
+        const t = /** @type {Record<string, unknown>} */ (raw);
+        const name = text(t.name);
+        // A name goes on a command line, so only plain ones are taken.
+        if (!name || !/^[a-z0-9][a-z0-9._-]{0,39}$/.test(name)) {
+            continue;
+        }
+        tools.push({
+            name,
+            summary: text(t.summary) ?? '',
+            kind: t.kind === 'server' ? 'server' : 'python',
+            installed: t.installed === true,
+            version: text(t.version),
+            running: typeof t.running === 'boolean' ? t.running : null,
+            needsNvidiaGpu: t.needs_nvidia_gpu === true,
+        });
+    }
+    const env = json.environment !== null && typeof json.environment === 'object' ? /** @type {Record<string, unknown>} */ (json.environment) : {};
+    const gpu = text(json.nvidia_gpu);
+    return {
+        environment: {
+            path: text(env.path) ?? '',
+            exists: env.exists === true,
+            python: text(env.python) ?? '',
+            pythonVersion: text(env.python_version),
+            source: text(env.source) ?? 'system',
+        },
+        nvidiaGpu: gpu === 'working' || gpu === 'no_driver' ? gpu : 'none',
+        tools,
+    };
+}
+
+/**
+ * The state of a tool in a few words, for the list.
+ * @param {Tool} tool
+ * @param {Tools['nvidiaGpu']} gpu
+ */
+function toolState(tool, gpu) {
+    if (!tool.installed) {
+        return tool.needsNvidiaGpu && gpu !== 'working' ? 'needs an NVIDIA GPU' : 'not installed';
+    }
+    const version = tool.version ?? 'installed';
+    if (tool.running === null) {
+        return version;
+    }
+    return `${version}, ${tool.running ? 'running' : 'not running'}`;
+}
+
+/**
+ * The ML tools `zernel install` knows, and which are installed. Looking
+ * takes a moment longer than the other questions: Python is asked.
+ * @param {string} binary
+ */
+async function listTools(binary) {
+    return parseTools(await run(binary, ['install', '--list', '--json'], 30000));
+}
+
+/** A project name `zernel init` takes: a plain folder name. */
+const PROJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/**
+ * Makes a new project folder with `zernel init`.
+ * @param {string} binary
+ * @param {string} parent the folder the project goes into
+ * @param {string} name
+ * @returns {Promise<string>} what zernel printed
+ */
+function initProject(binary, parent, name) {
+    if (!PROJECT_NAME.test(name)) {
+        return Promise.reject(new CliError('failed', 'A project name is letters, digits, dots, dashes and underscores, and starts with a letter or a digit.'));
+    }
+    return new Promise((resolve, reject) => {
+        execFile(binary, ['init', name], { cwd: parent, timeout: TIMEOUT_MS, maxBuffer: MAX_OUTPUT, windowsHide: true }, (error, stdout, stderr) => {
+            if (!error) {
+                resolve(stdout);
+                return;
+            }
+            reject(explain(binary, ['init', name], error, stderr));
+        });
+    });
+}
+
 module.exports = {
     CliError,
+    PROJECT_NAME,
     SCHEMA,
     deleteRun,
     explain,
+    initProject,
     listModels,
     listRuns,
+    listTools,
     parseList,
     parseModels,
     parseProfile,
     parseShow,
+    parseTools,
     profileDataset,
     run,
     showRun,
+    toolState,
 };

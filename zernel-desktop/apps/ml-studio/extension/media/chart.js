@@ -53,14 +53,13 @@
     }
 
     /**
-     * What to draw a metric against. Steps, when every reading of every run
-     * has one and they never go backwards. Otherwise time, which every
-     * reading has.
+     * True when every reading of a metric, in every run, comes with a count
+     * of the kind named, and the count never goes backwards.
      * @param {Point[][]} histories
      * @param {string} name
-     * @returns {'step' | 'time'}
+     * @param {'step' | 'epoch'} count
      */
-    function axisFor(histories, name) {
+    function countedBy(histories, name, count) {
         let any = false;
         for (const points of histories) {
             let last = -Infinity;
@@ -68,22 +67,37 @@
                 if (!Number.isFinite(point.values[name])) {
                     continue;
                 }
-                const step = point.values.step;
-                if (!Number.isFinite(step) || step < last) {
-                    return 'time';
+                const at = point.values[count];
+                if (!Number.isFinite(at) || at < last) {
+                    return false;
                 }
-                last = step;
+                last = at;
                 any = true;
             }
         }
-        return any ? 'step' : 'time';
+        return any;
+    }
+
+    /**
+     * What to draw a metric against. Steps, when every reading of every run
+     * has one and they never go backwards. Epochs in the same way, for a
+     * script that counts those. Otherwise time, which every reading has.
+     * @param {Point[][]} histories
+     * @param {string} name
+     * @returns {'step' | 'epoch' | 'time'}
+     */
+    function axisFor(histories, name) {
+        if (countedBy(histories, name, 'step')) {
+            return 'step';
+        }
+        return countedBy(histories, name, 'epoch') ? 'epoch' : 'time';
     }
 
     /**
      * The readings of one metric as (x, y) pairs.
      * @param {Point[]} points
      * @param {string} name
-     * @param {'step' | 'time'} axis
+     * @param {'step' | 'epoch' | 'time'} axis
      * @returns {XY[]}
      */
     function extract(points, name, axis) {
@@ -91,7 +105,7 @@
         const out = [];
         for (const point of points) {
             const y = point.values[name];
-            const x = axis === 'step' ? point.values.step : point.t;
+            const x = axis === 'time' ? point.t : point.values[axis];
             if (Number.isFinite(y) && Number.isFinite(x)) {
                 out.push([x, y]);
             }
@@ -179,7 +193,7 @@
 
     /**
      * Where everything of one chart goes.
-     * @param {{lines: XY[][], axis: 'step' | 'time', width: number, height: number}} input
+     * @param {{lines: XY[][], axis: 'step' | 'epoch' | 'time', width: number, height: number}} input
      */
     function layout(input) {
         const pad = { left: 52, right: 14, top: 8, bottom: 40 };
@@ -218,7 +232,7 @@
         const xLow = xSpan === 0 ? xMin - 0.5 : xMin;
         const xHigh = xSpan === 0 ? xMax + 0.5 : xMax;
         const x = niceTicks(xLow / time.per, xHigh / time.per, Math.max(2, Math.floor((plot.x1 - plot.x0) / 80)));
-        const wholeSteps = input.axis === 'step' && x.step < 1;
+        const wholeSteps = input.axis !== 'time' && x.step < 1;
 
         const scaleX = (/** @type {number} */ v) => plot.x0 + ((v - xLow) / (xHigh - xLow)) * (plot.x1 - plot.x0);
         const scaleY = (/** @type {number} */ v) => plot.y1 - ((v - yLow) / (yHigh - yLow)) * (plot.y1 - plot.y0);
@@ -256,7 +270,7 @@
             dots,
             xTicks,
             yTicks,
-            xTitle: input.axis === 'step' ? 'step' : `time (${time.unit})`,
+            xTitle: input.axis === 'time' ? `time (${time.unit})` : input.axis,
             scaleX,
             scaleY,
             /** The x value under a horizontal position, for reading a chart by pointing at it. */

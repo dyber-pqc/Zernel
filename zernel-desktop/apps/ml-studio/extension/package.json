@@ -1,7 +1,7 @@
 {
   "name": "zernel-ml-studio",
   "displayName": "Zernel ML Studio",
-  "description": "Runs, metrics, datasets, models and GPU memory of this machine, and conversations with the models you serve, next to your code.",
+  "description": "Runs, metrics, datasets, models, ML tools and GPU memory of this machine, and conversations with the models you serve, next to your code.",
   "version": "0.1.0",
   "publisher": "dyber",
   "license": "SEE LICENSE IN LICENSE.txt",
@@ -15,6 +15,9 @@
   "engines": {
     "vscode": "^1.90.0"
   },
+  "enabledApiProposals": [
+    "workspaceTrust"
+  ],
   "categories": [
     "Machine Learning",
     "Data Science",
@@ -34,12 +37,13 @@
   "activationEvents": [
     "onStartupFinished",
     "onWebviewPanel:zernel.run",
-    "onWebviewPanel:zernel.dataset"
+    "onWebviewPanel:zernel.dataset",
+    "onWebviewPanel:zernel.tools"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Runs, models and GPU memory are shown. Running a file as an experiment is off until you trust the folder."
+      "description": "Runs, models and GPU memory are shown, and ML tools can be installed. Running a file as an experiment is off until you trust the folder."
     },
     "virtualWorkspaces": false
   },
@@ -92,7 +96,7 @@
       },
       {
         "view": "zernel.runs",
-        "contents": "No runs yet.\nA run is a script started with zernel run. What it prints, its metrics and its settings are recorded.\n[Run the open file](command:zernel.runFile)\n[Show me how](command:zernel.openWalkthrough)",
+        "contents": "No runs yet.\nA run is a script started with zernel run. What it prints, its metrics and its settings are recorded.\n[Run the open file](command:zernel.runFile)\n[New ML project](command:zernel.newProject)\n[Show me how](command:zernel.openWalkthrough)",
         "when": "zernel.runs == 'empty'"
       },
       {
@@ -152,7 +156,7 @@
       },
       {
         "view": "zernel.servers",
-        "contents": "No model server is answering.\nML Studio looks on this machine for Ollama, vLLM, llama.cpp and LM Studio, which is how a model you trained is usually served. Start one and it appears here with its models.\n[Add a server somewhere else](command:zernel.chat.addServer)\nTo run models on this machine: zernel install ollama",
+        "contents": "No model server is answering.\nML Studio looks on this machine for Ollama, vLLM, llama.cpp and LM Studio, which is how a model you trained is usually served. Start one and it appears here with its models.\n[Install Ollama on this machine](command:zernel.tools.installOllama)\nIt is installed for you alone, without administrator rights, and downloads about 1.5 GB.\n[Add a server somewhere else](command:zernel.chat.addServer)",
         "when": "zernel.servers == 'none'"
       },
       {
@@ -280,6 +284,47 @@
         "title": "Summarise Dataset",
         "category": "Zernel",
         "icon": "$(table)"
+      },
+      {
+        "command": "zernel.newProject",
+        "title": "New ML Project",
+        "category": "Zernel",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "zernel.tools.install",
+        "title": "Install an ML Tool",
+        "category": "Zernel",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "zernel.tools.installOllama",
+        "title": "Install Ollama on This Machine",
+        "category": "Zernel"
+      },
+      {
+        "command": "zernel.tools.remove",
+        "title": "Remove ML Tool",
+        "category": "Zernel",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "zernel.servers.pullModel",
+        "title": "Fetch a Model for Ollama",
+        "category": "Zernel",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "zernel.servers.removeModel",
+        "title": "Remove Model from Ollama",
+        "category": "Zernel",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "zernel.tools.open",
+        "title": "ML Tools",
+        "category": "Zernel",
+        "icon": "$(tools)"
       }
     ],
     "menus": {
@@ -313,6 +358,31 @@
           "command": "zernel.dataset.open",
           "when": "view == zernel.datasets",
           "group": "navigation@1"
+        },
+        {
+          "command": "zernel.newProject",
+          "when": "view == zernel.runs",
+          "group": "navigation@0"
+        },
+        {
+          "command": "zernel.servers.pullModel",
+          "when": "view == zernel.servers",
+          "group": "more@1"
+        },
+        {
+          "command": "zernel.tools.installOllama",
+          "when": "view == zernel.servers",
+          "group": "more@2"
+        },
+        {
+          "command": "zernel.tools.open",
+          "when": "view == zernel.runs",
+          "group": "navigation@3"
+        },
+        {
+          "command": "zernel.tools.open",
+          "when": "view == zernel.servers",
+          "group": "more@0"
         }
       ],
       "view/item/context": [
@@ -363,23 +433,38 @@
         },
         {
           "command": "zernel.chat.open",
-          "when": "view == zernel.servers && viewItem == chatModel",
+          "when": "view == zernel.servers && viewItem =~ /^chatModel/",
           "group": "inline@1"
         },
         {
           "command": "zernel.chat.setKey",
-          "when": "view == zernel.servers && viewItem == chatServer.added",
+          "when": "view == zernel.servers && viewItem =~ /^chatServer\\.added/",
           "group": "1_key@1"
         },
         {
           "command": "zernel.chat.removeServer",
-          "when": "view == zernel.servers && viewItem == chatServer.added",
+          "when": "view == zernel.servers && viewItem =~ /^chatServer\\.added/",
           "group": "9_remove@1"
         },
         {
           "command": "zernel.dataset.open",
           "when": "view == zernel.datasets && viewItem == dataset",
           "group": "inline@1"
+        },
+        {
+          "command": "zernel.servers.pullModel",
+          "when": "view == zernel.servers && viewItem =~ /^chatServer\\..*\\.ollama$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "zernel.servers.pullModel",
+          "when": "view == zernel.servers && viewItem =~ /^chatServer\\..*\\.ollama$/",
+          "group": "1_models@1"
+        },
+        {
+          "command": "zernel.servers.removeModel",
+          "when": "view == zernel.servers && viewItem == chatModel.ollama",
+          "group": "9_remove@1"
         }
       ],
       "editor/title/run": [
@@ -432,6 +517,14 @@
         },
         {
           "command": "zernel.chat.removeServer",
+          "when": "false"
+        },
+        {
+          "command": "zernel.tools.remove",
+          "when": "false"
+        },
+        {
+          "command": "zernel.servers.removeModel",
           "when": "false"
         }
       ],
@@ -523,8 +616,30 @@
       {
         "id": "zernel.start",
         "title": "Get started with Zernel ML Studio",
-        "description": "Track a training run, read its metrics, look at your data, talk to the models you serve and keep an eye on GPU memory, without leaving your code.",
+        "description": "Start a project, add the tools you train with, track a run, look at your data and talk to the models you serve, without leaving your code.",
         "steps": [
+          {
+            "id": "zernel.start.project",
+            "title": "Start a project",
+            "description": "New ML Project makes a folder with a training script that runs as it is, and opens it. The editor then asks whether you trust the folder: say yes to a folder you made yourself.\n[New ML project](command:zernel.newProject)",
+            "media": {
+              "markdown": "media/walkthrough/project.md"
+            },
+            "completionEvents": [
+              "onCommand:zernel.newProject"
+            ]
+          },
+          {
+            "id": "zernel.start.tools",
+            "title": "Add the tools you train with",
+            "description": "ML Tools lists PyTorch, JAX, TensorFlow and others, and a model server. Each is installed for you alone with one button, and can be removed again.\n[Open ML tools](command:zernel.tools.open)",
+            "media": {
+              "markdown": "media/walkthrough/tools.md"
+            },
+            "completionEvents": [
+              "onCommand:zernel.tools.open"
+            ]
+          },
           {
             "id": "zernel.start.run",
             "title": "Run a script as an experiment",

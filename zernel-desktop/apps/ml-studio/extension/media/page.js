@@ -235,7 +235,7 @@
         });
         svg.appendChild(area);
 
-        const unit = chart.axis === 'step' ? 'step' : 'at';
+        const unit = chart.axis === 'time' ? 'at' : chart.axis;
         area.addEventListener('pointermove', (event) => {
             const box = svg.getBoundingClientRect();
             const x = at.invertX(/** @type {PointerEvent} */ (event).clientX - box.left);
@@ -254,7 +254,7 @@
                 marks[i].setAttribute('cy', String(at.scaleY(py)));
                 marks[i].setAttribute('visibility', 'visible');
                 ruleAt = ruleAt === null ? at.scaleX(px) : ruleAt;
-                const where = chart.axis === 'step' ? `${unit} ${px}` : `${unit} ${seconds(px)}`;
+                const where = chart.axis === 'time' ? `${unit} ${seconds(px)}` : `${unit} ${px}`;
                 const who = chart.lines.length > 1 ? `${i === 0 ? 'A' : 'B'} ` : '';
                 said.push(`${who}${where}: ${short(py)}`);
             });
