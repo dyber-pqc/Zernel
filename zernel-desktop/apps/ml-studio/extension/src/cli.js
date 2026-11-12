@@ -49,6 +49,15 @@ const MAX_OUTPUT = 64 * 1024 * 1024;
  */
 
 /**
+ * Who a signature names. Not a finding: zernel checks nothing for a list.
+ * @typedef {Object} SignatureNote
+ * @property {string} algorithm
+ * @property {string} keyId
+ * @property {string | null} keyName the name of that key in the key store, when it is there
+ * @property {boolean} ownKey a key of the user's own
+ */
+
+/**
  * @typedef {Object} Model
  * @property {string} name
  * @property {string} tag
@@ -57,6 +66,55 @@ const MAX_OUTPUT = 64 * 1024 * 1024;
  * @property {string} savedAt
  * @property {string | null} gitCommit
  * @property {string} path
+ * @property {SignatureNote | null} signature
+ * @property {string | null} runId the run that wrote it, as noted when it was saved
+ */
+
+/**
+ * Whether this machine can sign, and with what.
+ * @typedef {Object} Signing
+ * @property {boolean | null} available null when zernel is too old to say
+ * @property {string[]} keys the names of the user's own keys
+ */
+
+/**
+ * The run a model came from, as stated when it was saved.
+ * @typedef {Object} RunOrigin
+ * @property {string} id
+ * @property {string} name
+ * @property {'named' | 'found'} link how the run was tied to the model
+ * @property {string} state
+ * @property {string} startedAt
+ * @property {string | null} finishedAt
+ * @property {number | null} durationSecs
+ * @property {string | null} script
+ * @property {string | null} scriptSha256
+ * @property {string | null} gitCommit
+ * @property {boolean | null} gitDirty
+ * @property {Record<string, unknown>} settings
+ * @property {Record<string, number>} metrics
+ */
+
+/**
+ * @typedef {Object} Origin
+ * @property {string} tool the program that wrote the statement
+ * @property {string} model
+ * @property {string} savedAt
+ * @property {RunOrigin | null} run
+ */
+
+/**
+ * What `zernel model verify` found.
+ * @typedef {Object} ModelCheck
+ * @property {string} model
+ * @property {string} path
+ * @property {'valid' | 'changed' | 'invalid' | 'unknown_signer' | 'unsigned' | 'unavailable'} state
+ * @property {string} message the finding in one sentence
+ * @property {string[]} problems for changed: what differs from what was signed
+ * @property {{algorithm: string, keyId: string, keyName: string | null, ownKey: boolean, signedAt: string | null, files: number | null} | null} signature
+ * @property {Origin | null} origin
+ * @property {boolean} originSigned true when the origin is the one the signature covers
+ * @property {boolean | null} runKnownHere whether that run is in the records of this machine
  */
 
 /**
@@ -310,9 +368,113 @@ function parseModels(output) {
             savedAt: text(m.saved_at) ?? '',
             gitCommit: text(m.git_commit),
             path,
+            signature: toSignatureNote(m.signature),
+            runId: toOrigin(m.origin)?.run?.id ?? null,
         });
     }
     return models;
+}
+
+/**
+ * @param {unknown} raw
+ * @returns {SignatureNote | null}
+ */
+function toSignatureNote(raw) {
+    if (raw === null || typeof raw !== 'object') {
+        return null;
+    }
+    const r = /** @type {Record<string, unknown>} */ (raw);
+    const keyId = text(r.key_id);
+    if (!keyId) {
+        return null;
+    }
+    return { algorithm: text(r.algorithm) ?? '', keyId, keyName: text(r.key_name), ownKey: r.own_key === true };
+}
+
+/**
+ * @param {unknown} raw
+ * @returns {Origin | null}
+ */
+function toOrigin(raw) {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+        return null;
+    }
+    const o = /** @type {Record<string, unknown>} */ (raw);
+    /** @type {RunOrigin | null} */
+    let run = null;
+    if (o.run !== null && typeof o.run === 'object' && !Array.isArray(o.run)) {
+        const r = /** @type {Record<string, unknown>} */ (o.run);
+        const id = text(r.id);
+        // A run id goes into a command, so only ids as zernel makes them are taken.
+        if (id && RUN_ID.test(id)) {
+            const settings = r.settings;
+            run = {
+                id,
+                name: text(r.name) ?? id,
+                link: r.link === 'named' ? 'named' : 'found',
+                state: text(r.state) ?? '',
+                startedAt: text(r.started_at) ?? '',
+                finishedAt: text(r.finished_at),
+                durationSecs: finite(r.duration_secs),
+                script: text(r.script),
+                scriptSha256: text(r.script_sha256),
+                gitCommit: text(r.git_commit),
+                gitDirty: typeof r.git_dirty === 'boolean' ? r.git_dirty : null,
+                settings: settings !== null && typeof settings === 'object' && !Array.isArray(settings) ? /** @type {Record<string, unknown>} */ (settings) : {},
+                metrics: numbers(r.metrics),
+            };
+        }
+    }
+    return { tool: text(o.tool) ?? '', model: text(o.model) ?? '', savedAt: text(o.saved_at) ?? '', run };
+}
+
+/**
+ * @param {string} output what `zernel model list --json` printed
+ * @returns {Signing}
+ */
+function parseSigning(output) {
+    const json = parseEnvelope(output, 'the list of models');
+    const raw = json.signing;
+    if (raw === null || typeof raw !== 'object') {
+        return { available: null, keys: [] };
+    }
+    const s = /** @type {Record<string, unknown>} */ (raw);
+    return {
+        available: typeof s.available === 'boolean' ? s.available : null,
+        keys: Array.isArray(s.keys) ? s.keys.filter((key) => typeof key === 'string') : [],
+    };
+}
+
+const CHECK_STATES = Object.freeze(['valid', 'changed', 'invalid', 'unknown_signer', 'unsigned', 'unavailable']);
+
+/**
+ * @param {string} output what `zernel model verify <model> --json` printed
+ * @returns {ModelCheck}
+ */
+function parseCheck(output) {
+    const json = parseEnvelope(output, 'the check of a model');
+    const state = text(json.state);
+    if (!state || !CHECK_STATES.includes(state)) {
+        throw new CliError('format', 'The answer of zernel does not say what the check of the model found.');
+    }
+    /** @type {ModelCheck['signature']} */
+    let signature = null;
+    const note = toSignatureNote(json.signature);
+    if (note) {
+        const raw = /** @type {Record<string, unknown>} */ (json.signature);
+        signature = { ...note, signedAt: text(raw.signed_at), files: finite(raw.files) };
+    }
+    return {
+        model: text(json.model) ?? '',
+        path: text(json.path) ?? '',
+        state: /** @type {ModelCheck['state']} */ (state),
+        message: text(json.message) ?? '',
+        problems: Array.isArray(json.problems) ? json.problems.filter((problem) => typeof problem === 'string') : [],
+        signature,
+        origin: toOrigin(json.origin),
+        originSigned: json.origin_signed === true,
+        runKnownHere: typeof json.run_known_here === 'boolean' ? json.run_known_here : null,
+    };
 }
 
 /**
@@ -398,6 +560,122 @@ async function showRun(binary, id, points = 1500) {
 /** @param {string} binary */
 async function listModels(binary) {
     return parseModels(await run(binary, ['model', 'list', '--json']));
+}
+
+/**
+ * The saved models, and whether this machine can sign them.
+ * @param {string} binary
+ * @returns {Promise<{models: Model[], signing: Signing}>}
+ */
+async function readModels(binary) {
+    const output = await run(binary, ['model', 'list', '--json']);
+    return { models: parseModels(output), signing: parseSigning(output) };
+}
+
+/** A run id as zernel makes them. */
+const RUN_ID = /^exp-[A-Za-z0-9-]{1,60}$/;
+/** A model name, and a tag, as `zernel model save` takes them. */
+const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const MODEL_TAG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/** Reading a large model through takes a while. */
+const MODEL_TIMEOUT_MS = 30 * 60 * 1000;
+
+/**
+ * `name:tag`, if both are names zernel takes. Nothing else is ever put on
+ * a command line as a model.
+ * @param {{name: string, tag: string}} model
+ * @returns {string | null}
+ */
+function modelLabel(model) {
+    const plain = (/** @type {string} */ part) => !part.includes('..');
+    return MODEL_NAME.test(model.name) && MODEL_TAG.test(model.tag) && plain(model.name) && plain(model.tag) ? `${model.name}:${model.tag}` : null;
+}
+
+/**
+ * Runs the command in a folder and gives what it printed.
+ * @param {string} binary
+ * @param {string[]} args
+ * @param {string | undefined} cwd
+ * @param {number} timeoutMs
+ * @returns {Promise<string>}
+ */
+function runIn(binary, args, cwd, timeoutMs) {
+    return new Promise((resolve, reject) => {
+        execFile(binary, args, { cwd, timeout: timeoutMs, maxBuffer: MAX_OUTPUT, windowsHide: true }, (error, stdout, stderr) => {
+            if (!error) {
+                resolve(stdout);
+                return;
+            }
+            reject(explain(binary, args, error, stderr, timeoutMs));
+        });
+    });
+}
+
+/**
+ * Checks the signature of a saved model. zernel reads every file of it.
+ * @param {string} binary
+ * @param {string} label name:tag
+ * @returns {Promise<ModelCheck>}
+ */
+function verifyModel(binary, label) {
+    const args = ['model', 'verify', label, '--json'];
+    return new Promise((resolve, reject) => {
+        execFile(binary, args, { timeout: MODEL_TIMEOUT_MS, maxBuffer: MAX_OUTPUT, windowsHide: true }, (error, stdout, stderr) => {
+            // zernel exits with 1 for every finding but a valid signature,
+            // and says on its output which finding it is all the same.
+            const found = !error || (typeof error.code === 'number' && String(stdout).trimStart().startsWith('{'));
+            if (!found) {
+                reject(explain(binary, args, /** @type {import('node:child_process').ExecFileException} */ (error), stderr, MODEL_TIMEOUT_MS));
+                return;
+            }
+            try {
+                resolve(parseCheck(stdout));
+            } catch (problem) {
+                reject(problem);
+            }
+        });
+    });
+}
+
+/** The name of a key in the key store of zernel. */
+const KEY_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/**
+ * Signs a saved model with a key of the user's own.
+ * @param {string} binary
+ * @param {string} label name:tag
+ * @param {string} key the name of the key
+ */
+function signModel(binary, label, key) {
+    if (!KEY_NAME.test(key)) {
+        return Promise.reject(new CliError('failed', 'The name of the key is not one zernel takes.'));
+    }
+    return runIn(binary, ['model', 'sign', label, '--key', key], undefined, MODEL_TIMEOUT_MS);
+}
+
+/**
+ * Makes the user's signing key `default`.
+ * @param {string} binary
+ */
+function makeKey(binary) {
+    return runIn(binary, ['pqc', 'keygen'], undefined, 60000);
+}
+
+/**
+ * Keeps a checkpoint as a model. zernel looks for the run that wrote it,
+ * and signs it when the user has a key.
+ * @param {string} binary
+ * @param {string} cwd the folder to run in: the project, so that its commit is noted
+ * @param {string} source the checkpoint file or folder
+ * @param {string} name
+ * @param {string} tag
+ * @returns {Promise<string>} what zernel printed
+ */
+function saveModel(binary, cwd, source, name, tag) {
+    if (modelLabel({ name, tag }) === null) {
+        return Promise.reject(new CliError('failed', 'A model name and a tag are letters, digits, dots, dashes and underscores, and start with a letter or a digit.'));
+    }
+    return runIn(binary, ['model', 'save', source, '--name', name, '--tag', tag], cwd, MODEL_TIMEOUT_MS);
 }
 
 /**
@@ -524,6 +802,8 @@ function initProject(binary, parent, name) {
 
 module.exports = {
     CliError,
+    MODEL_NAME,
+    MODEL_TAG,
     PROJECT_NAME,
     SCHEMA,
     deleteRun,
@@ -532,13 +812,21 @@ module.exports = {
     listModels,
     listRuns,
     listTools,
+    makeKey,
+    modelLabel,
+    parseCheck,
     parseList,
     parseModels,
     parseProfile,
     parseShow,
+    parseSigning,
     parseTools,
     profileDataset,
+    readModels,
     run,
+    saveModel,
     showRun,
+    signModel,
     toolState,
+    verifyModel,
 };

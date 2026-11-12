@@ -22,6 +22,8 @@ const args = require('./src/args');
 const format = require('./src/format');
 const { RunsView } = require('./src/runsView');
 const { ModelsView } = require('./src/modelsView');
+const { ModelPanels, VIEW_TYPE: MODEL_VIEW_TYPE } = require('./src/modelPanel');
+const { signatureWords } = require('./src/modelPage');
 const { GpuView } = require('./src/gpuView');
 const { RunPanels, VIEW_TYPE } = require('./src/runPanel');
 const chat = require('./src/chat');
@@ -73,6 +75,7 @@ function activate(context) {
     const models = new ModelsView(settings, output);
     const gpus = new GpuView(settings);
     const panels = new RunPanels(context, settings, output);
+    const modelPanels = new ModelPanels(context, settings, models, output);
 
     const runsTree = vscode.window.createTreeView('zernel.runs', { treeDataProvider: runs });
     const modelsTree = vscode.window.createTreeView('zernel.models', { treeDataProvider: models });
@@ -468,6 +471,255 @@ function activate(context) {
         if (model?.path) {
             await vscode.env.clipboard.writeText(model.path);
             vscode.window.setStatusBarMessage('Model path copied', 2500);
+        }
+    };
+
+    /**
+     * A saved model: the one of a row or a page, or one picked from the
+     * list when the command was chosen by name.
+     * @param {unknown} target
+     * @param {string} title what the pick is for
+     * @returns {Promise<{model: import('./src/cli').Model, label: string} | null>}
+     */
+    const pickModel = async (target, title) => {
+        if (models.readAt === 0) {
+            await models.refresh();
+        }
+        /** @type {import('./src/cli').Model | null} */
+        let model = null;
+        const given = /** @type {any} */ (target);
+        if (given !== null && typeof given === 'object' && typeof given.name === 'string' && typeof given.tag === 'string') {
+            model = models.find(`${given.name}:${given.tag}`);
+        }
+        if (!model) {
+            if (models.models.length === 0) {
+                void vscode.window.showInformationMessage('No models are saved yet. Save a Model keeps a checkpoint your training wrote.');
+                return null;
+            }
+            const picked = await vscode.window.showQuickPick(
+                models.models.map((m) => ({ label: `${m.name}:${m.tag}`, description: signatureWords(m, models.checked(m)).words, model: m })),
+                { title, placeHolder: 'A saved model' },
+            );
+            model = picked?.model ?? null;
+        }
+        // Only a name zernel itself would take is ever put on a command line.
+        const label = model ? cli.modelLabel(model) : null;
+        return model && label ? { model, label } : null;
+    };
+
+    /** @param {unknown} [target] */
+    const openModel = async (target) => {
+        const picked = await pickModel(target, 'Open a saved model');
+        if (picked) {
+            modelPanels.open(picked.label);
+        }
+    };
+
+    /**
+     * Opens the page of a model, which checks its signature. A page that
+     * is open already checks again.
+     * @param {unknown} [target]
+     */
+    const verifyModel = async (target) => {
+        const picked = await pickModel(target, 'Check the signature of a model');
+        if (!picked) {
+            return;
+        }
+        const wasOpen = modelPanels.entries.has(picked.label);
+        modelPanels.open(picked.label);
+        if (wasOpen) {
+            modelPanels.recheck(picked.label);
+        }
+    };
+
+    /**
+     * Signs a saved model with a key of the user's own, making that key
+     * first when there is none and the user agrees.
+     * @param {unknown} [target]
+     */
+    const signModel = async (target) => {
+        const picked = await pickModel(target, 'Sign a model');
+        if (!picked) {
+            return;
+        }
+        const { model, label } = picked;
+        if (models.signing.available === false) {
+            void vscode.window.showWarningMessage('This machine cannot sign: its OpenSSL has no ML-DSA. OpenSSL 3.5 or later is needed.');
+            return;
+        }
+        if (model.signature) {
+            // Putting a signature in the place of another is not done
+            // with one click.
+            void vscode.window.showInformationMessage(
+                model.signature.ownKey
+                    ? `${label} is signed with your key "${model.signature.keyName}" already.`
+                    : `${label} is signed by another key. To put your signature in its place: zernel model sign ${label} --replace`,
+            );
+            modelPanels.open(label);
+            return;
+        }
+        const binary = settings().cli;
+        /** @type {string | null} */
+        let key = models.signing.keys.includes('default') ? 'default' : (models.signing.keys[0] ?? null);
+        if (models.signing.keys.length > 1 && !models.signing.keys.includes('default')) {
+            key = (await vscode.window.showQuickPick(models.signing.keys, { title: `Sign ${label}`, placeHolder: 'The key to sign with' })) ?? null;
+            if (!key) {
+                return;
+            }
+        }
+        if (!key) {
+            const go = 'Make a Key and Sign';
+            const answer = await vscode.window.showInformationMessage(
+                'Signing needs a key of your own.',
+                {
+                    modal: true,
+                    detail:
+                        'zernel pqc keygen makes a signing key named "default" (ML-DSA-65). It is a file in ~/.zernel/pqc that only you can read, and it has no passphrase: anyone who gets the file can sign as you. There is no other copy, so back it up.',
+                },
+                go,
+            );
+            if (answer !== go) {
+                return;
+            }
+            try {
+                await cli.makeKey(binary);
+            } catch (error) {
+                void vscode.window.showErrorMessage(`The key could not be made: ${say(error)}`);
+                return;
+            }
+            key = 'default';
+        }
+        const signWith = key;
+        modelPanels.setSigning(label, true);
+        try {
+            await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Signing ${label}` }, () =>
+                cli.signModel(binary, label, signWith),
+            );
+        } catch (error) {
+            void vscode.window.showErrorMessage(`${label} could not be signed: ${say(error)}`);
+            modelPanels.setSigning(label, false);
+            await models.refresh();
+            return;
+        }
+        modelPanels.setSigning(label, false);
+        await models.refresh();
+        const wasOpen = modelPanels.entries.has(label);
+        modelPanels.open(label);
+        if (wasOpen) {
+            modelPanels.recheck(label);
+        }
+    };
+
+    /** Endings of checkpoint files, left out of the name a model is offered. */
+    const CHECKPOINT_ENDING = /\.(pt|pth|ckpt|safetensors|bin|onnx|gguf|keras|h5|pkl|json)$/i;
+
+    /**
+     * Keeps a checkpoint as a model with `zernel model save`, which notes
+     * the run that wrote it and signs it when the user has a key.
+     * @param {vscode.Uri} [uri] a checkpoint chosen in the list of files
+     */
+    const saveModel = async (uri) => {
+        let source = uri instanceof vscode.Uri && uri.scheme === 'file' ? uri : null;
+        const steps = source ? 2 : 3;
+        if (!source) {
+            const kind = await vscode.window.showQuickPick(
+                [
+                    { label: '$(file) A checkpoint file', description: 'One file, such as model.pt or model.safetensors', folder: false },
+                    { label: '$(folder) A checkpoint folder', description: 'A folder with weights and what goes with them', folder: true },
+                ],
+                { title: `Save a model (1 of ${steps})`, placeHolder: 'What your training wrote', ignoreFocusOut: true },
+            );
+            if (!kind) {
+                return;
+            }
+            const project = vscode.workspace.workspaceFolders?.[0]?.uri;
+            const usual = project ? vscode.Uri.joinPath(project, 'models') : undefined;
+            const chosen = await vscode.window.showOpenDialog({
+                canSelectFiles: !kind.folder,
+                canSelectFolders: kind.folder,
+                canSelectMany: false,
+                defaultUri: usual && fs.existsSync(usual.fsPath) ? usual : project,
+                openLabel: 'Save as a Model',
+                title: 'The checkpoint to keep',
+            });
+            if (!chosen?.[0]) {
+                return;
+            }
+            source = chosen[0];
+        }
+        const file = source.fsPath;
+        const offered =
+            path
+                .basename(file)
+                .replace(CHECKPOINT_ENDING, '')
+                .replace(/[^A-Za-z0-9._-]+/g, '-')
+                .replace(/^[^A-Za-z0-9]+/, '')
+                .slice(0, 100) || 'model';
+        const name = await vscode.window.showInputBox({
+            title: `Save a model (${steps - 1} of ${steps})`,
+            prompt: `A name for the model kept from ${tilde(file)}.`,
+            value: offered,
+            ignoreFocusOut: true,
+            validateInput: (value) => (cli.MODEL_NAME.test(value) && !value.includes('..') ? null : 'Letters, digits, dots, dashes and underscores, starting with a letter or a digit.'),
+        });
+        if (!name) {
+            return;
+        }
+        if (models.readAt === 0) {
+            await models.refresh();
+        }
+        const taken = new Set(models.models.filter((m) => m.name === name).map((m) => m.tag));
+        let next = taken.size + 1;
+        while (taken.has(`v${next}`)) {
+            next += 1;
+        }
+        const tag = await vscode.window.showInputBox({
+            title: `Save a model (${steps} of ${steps})`,
+            prompt: `A tag, to tell this version of ${name} from others.`,
+            value: `v${next}`,
+            ignoreFocusOut: true,
+            validateInput: (value) => {
+                if (!cli.MODEL_TAG.test(value) || value.includes('..')) {
+                    return 'Letters, digits, dots, dashes and underscores, starting with a letter or a digit.';
+                }
+                return taken.has(value)
+                    ? { message: `${name}:${value} is there already. Saving puts this checkpoint in its place.`, severity: vscode.InputBoxValidationSeverity.Warning }
+                    : null;
+            },
+        });
+        if (!tag) {
+            return;
+        }
+        const label = `${name}:${tag}`;
+        if (taken.has(tag)) {
+            const replace = 'Replace It';
+            const answer = await vscode.window.showWarningMessage(
+                `Replace ${label}?`,
+                { modal: true, detail: 'The files kept under this name and tag are removed, with their signature, and this checkpoint takes their place.' },
+                replace,
+            );
+            if (answer !== replace) {
+                return;
+            }
+        }
+        // In the folder of the project, so that its commit is the one noted.
+        const folder = vscode.workspace.getWorkspaceFolder(source);
+        const cwd = folder ? folder.uri.fsPath : path.dirname(file);
+        let said = '';
+        try {
+            said = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Saving ${label}` }, () =>
+                cli.saveModel(settings().cli, cwd, file, name, tag),
+            );
+        } catch (error) {
+            void vscode.window.showErrorMessage(`The model could not be saved: ${say(error)}`);
+            return;
+        }
+        output.info(`zernel model save ${label}:\n${said.trimEnd()}`);
+        await models.refresh();
+        const wasOpen = modelPanels.entries.has(label);
+        modelPanels.open(label);
+        if (wasOpen) {
+            modelPanels.recheck(label);
         }
     };
 
@@ -1116,6 +1368,25 @@ function activate(context) {
         vscode.commands.registerCommand('zernel.compareRuns', compareRuns),
         vscode.commands.registerCommand('zernel.copyRunId', copyRunId),
         vscode.commands.registerCommand('zernel.deleteRun', deleteRun),
+        vscode.commands.registerCommand('zernel.models.save', saveModel),
+        vscode.commands.registerCommand('zernel.models.open', openModel),
+        vscode.commands.registerCommand('zernel.models.verify', verifyModel),
+        vscode.commands.registerCommand('zernel.models.sign', signModel),
+        vscode.window.registerWebviewPanelSerializer(MODEL_VIEW_TYPE, {
+            /**
+             * @param {vscode.WebviewPanel} panel
+             * @param {any} state what the page stored: the model it showed
+             */
+            async deserializeWebviewPanel(panel, state) {
+                const label = state && typeof state.label === 'string' ? state.label : '';
+                const [name, tag, ...rest] = label.split(':');
+                if (rest.length === 0 && name && tag && cli.modelLabel({ name, tag }) === label) {
+                    modelPanels.adopt(panel, label);
+                } else {
+                    panel.dispose();
+                }
+            },
+        }),
         vscode.commands.registerCommand('zernel.revealModel', revealModel),
         vscode.commands.registerCommand('zernel.copyModelPath', copyModelPath),
         vscode.commands.registerCommand('zernel.doctor', doctor),

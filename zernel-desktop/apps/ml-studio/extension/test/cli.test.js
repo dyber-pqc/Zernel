@@ -130,6 +130,9 @@ test('the list of models is read as zernel prints it', () => {
             savedAt: '2026-11-10T12:00:00+00:00',
             gitCommit: null,
             path: '/home/u/.zernel/models/resnet/v1',
+            // A zernel from before models were signed says nothing of either.
+            signature: null,
+            runId: null,
         },
     ]);
 });

@@ -1,7 +1,7 @@
 {
   "name": "zernel-ml-studio",
   "displayName": "Zernel ML Studio",
-  "description": "Runs, metrics, datasets, models, ML tools and GPU memory of this machine, and conversations with the models you serve, next to your code.",
+  "description": "Runs, metrics, datasets, signed models, ML tools and GPU memory of this machine, and conversations with the models you serve, next to your code.",
   "version": "0.1.0",
   "publisher": "dyber",
   "license": "SEE LICENSE IN LICENSE.txt",
@@ -38,7 +38,8 @@
     "onStartupFinished",
     "onWebviewPanel:zernel.run",
     "onWebviewPanel:zernel.dataset",
-    "onWebviewPanel:zernel.tools"
+    "onWebviewPanel:zernel.tools",
+    "onWebviewPanel:zernel.model"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -136,7 +137,7 @@
       },
       {
         "view": "zernel.models",
-        "contents": "No models saved.\nKeep a checkpoint with a name and a tag:\nzernel model save ./checkpoint --name my-model --tag v1",
+        "contents": "No models saved.\nKeep a checkpoint your training wrote. zernel notes the run it came from, and signs it when you have a key.\n[Save a Model](command:zernel.models.save)\nThe same from a terminal:\nzernel model save ./checkpoint --name my-model --tag v1",
         "when": "zernel.models == 'empty'"
       },
       {
@@ -216,6 +217,29 @@
         "title": "Delete Run",
         "category": "Zernel",
         "icon": "$(trash)"
+      },
+      {
+        "command": "zernel.models.save",
+        "title": "Save a Model",
+        "category": "Zernel",
+        "icon": "$(add)"
+      },
+      {
+        "command": "zernel.models.open",
+        "title": "Open a Saved Model",
+        "category": "Zernel"
+      },
+      {
+        "command": "zernel.models.verify",
+        "title": "Check the Signature of a Model",
+        "category": "Zernel",
+        "icon": "$(verified)"
+      },
+      {
+        "command": "zernel.models.sign",
+        "title": "Sign a Model",
+        "category": "Zernel",
+        "icon": "$(key)"
       },
       {
         "command": "zernel.revealModel",
@@ -335,6 +359,11 @@
           "group": "navigation@1"
         },
         {
+          "command": "zernel.models.save",
+          "when": "view == zernel.models",
+          "group": "navigation@1"
+        },
+        {
           "command": "zernel.refresh",
           "when": "view == zernel.runs || view == zernel.models || view == zernel.gpus || view == zernel.servers || view == zernel.datasets",
           "group": "navigation@2"
@@ -422,13 +451,33 @@
           "group": "9_delete@1"
         },
         {
+          "command": "zernel.models.verify",
+          "when": "view == zernel.models && viewItem == model.signed",
+          "group": "inline@1"
+        },
+        {
+          "command": "zernel.models.sign",
+          "when": "view == zernel.models && viewItem == model.unsigned",
+          "group": "inline@1"
+        },
+        {
+          "command": "zernel.models.verify",
+          "when": "view == zernel.models && viewItem =~ /^model/",
+          "group": "0_check@1"
+        },
+        {
+          "command": "zernel.models.sign",
+          "when": "view == zernel.models && viewItem == model.unsigned",
+          "group": "0_check@2"
+        },
+        {
           "command": "zernel.revealModel",
-          "when": "view == zernel.models && viewItem == model",
+          "when": "view == zernel.models && viewItem =~ /^model/",
           "group": "1_open@1"
         },
         {
           "command": "zernel.copyModelPath",
-          "when": "view == zernel.models && viewItem == model",
+          "when": "view == zernel.models && viewItem =~ /^model/",
           "group": "2_copy@1"
         },
         {
@@ -484,6 +533,11 @@
           "command": "zernel.dataset.open",
           "when": "resourceExtname =~ /^\\.(csv|tsv|tab|jsonl|ndjson)$/i",
           "group": "zernel@2"
+        },
+        {
+          "command": "zernel.models.save",
+          "when": "explorerResourceIsFolder || resourceExtname =~ /^\\.(pt|pth|ckpt|safetensors|bin|onnx|gguf|keras|h5)$/i",
+          "group": "zernel@3"
         }
       ],
       "commandPalette": [
@@ -660,6 +714,18 @@
             },
             "completionEvents": [
               "onView:zernel.runs"
+            ]
+          },
+          {
+            "id": "zernel.start.model",
+            "title": "Keep a model you can vouch for",
+            "description": "Save a Model keeps a checkpoint together with the run that wrote it, and signs both with your key. Its page says later whether any file has changed since.\n[Save a model](command:zernel.models.save)",
+            "media": {
+              "markdown": "media/walkthrough/model.md"
+            },
+            "completionEvents": [
+              "onCommand:zernel.models.save",
+              "onCommand:zernel.models.open"
             ]
           },
           {

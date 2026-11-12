@@ -16,7 +16,7 @@ Everything is in the **Zernel ML Studio** pane.
 | Runs | The runs `zernel run` recorded, each with its state in words | `zernel exp list --json` |
 | Datasets | The `.csv`, `.tsv`, `.jsonl` and `.ndjson` files of the open folder | The folder |
 | GPU memory | Memory in use on each GPU, or why there are no figures | `zerneld` |
-| Models | Checkpoints kept with `zernel model save` | `zernel model list --json` |
+| Models | Checkpoints kept with `zernel model save`, each with what is known of its signature | `zernel model list --json` |
 | Model servers | Servers that answer on this machine or were added, and their models | The servers |
 
 The ML tools page, below, is not a list of the pane but a page of its own.
@@ -85,6 +85,55 @@ missed on the booted image.
 The charts of a run are drawn against steps where the script counts
 steps, against epochs where it counts those, and against time otherwise.
 
+## Models you can vouch for
+
+**Save a Model** (the plus above the Models list, the Command Palette, or
+a right click on a checkpoint file or folder in the file list) asks for
+the checkpoint, a name and a tag, and runs `zernel model save`. That
+command finds the run that wrote the checkpoint and, where you have a
+key, signs the model with ML-DSA: every file of it, together with the
+account of where it came from ([cli.md](cli.md#zernel-model-save-path)).
+Saving over a name and tag that are taken asks first.
+
+Each row of the Models list says what is known of the signature of its
+model: not signed, signed by which key and not checked yet, or, once it
+was checked in this window, verified or changed. A list checks nothing,
+and a row never says "verified" for a signature that was only found.
+
+A click on a row opens **the page of the model**, which has
+`zernel model verify` check the signature at once: every file is read.
+The page shows the finding in words, with a mark, and under it:
+
+- who signed, with which algorithm and key, when the signer says it was
+  signed, and how many files the signature covers
+- where the model came from: the run, how it was tied to the model, the
+  script and its SHA-256, the commit, the settings and the results. From
+  a valid signature this is headed "as the signer states it". Without
+  one it is the note zernel made when the model was saved, and is headed
+  and described as not signed
+- for a model that changed since it was signed, each file that was
+  changed, added or removed
+- what a signature shows and what it does not
+
+**Open the Run** leads to the page of that run where it is in the
+records of this machine. **Sign**, on the page of a model without a
+signature and beside its row, runs `zernel model sign`. With no key yet
+it asks first, saying what is about to be made: a signing key named
+`default`, a file in `~/.zernel/pqc` that only you can read, without a
+passphrase and without another copy. Signing a model that is signed
+already, and signing one whose files changed since it was saved, are not
+offered: the first is `zernel model sign --replace` in a terminal, the
+second is refused by zernel.
+
+The key is held in a file, not in a TPM or another device, and the
+signature is made by OpenSSL on the processor. The mockup of ML Studio
+shows checkpoints signed by a QUAC 100 with a key in QuantaTPM, and
+encrypted. None of that is here.
+
+Tried on the live image with a model saved from the PyTorch starter. A
+model of many gigabytes was not tried: checking and signing read all of
+it, and how long that takes on such a model was not measured.
+
 ## Python and the Zernel ML environment
 
 No ML tools come with the image. `zernel install pytorch` and the like
@@ -143,6 +192,11 @@ Conversations are kept in their tab. Closing the tab ends them.
   install one (Continue) from the extension registry. That one is a
   separate project and needs a model you point it at.
 - Parquet files are not summarised yet.
+- A model is signed with a key kept in a file. Keys in a TPM or on a
+  QUAC 100, and encrypted checkpoints, are not supported.
+- The signature of a model that somebody else signed can be checked once
+  their public key is in your key store (`zernel pqc import`, in a
+  terminal). ML Studio has no page for keys yet.
 - Timings of CUDA calls and of data loading are not shown: nothing in
   Zernel measures them (see [ml-audit.md](ml-audit.md)).
 - The window icon and the About box of the editor say VSCodium. The

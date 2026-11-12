@@ -5,15 +5,25 @@
 const vscode = require('vscode');
 const cli = require('./cli');
 const format = require('./format');
+const { signatureWords } = require('./modelPage');
 
 /**
  * @typedef {import('./cli').Model} Model
+ * @typedef {import('./cli').ModelCheck} ModelCheck
+ * @typedef {import('./cli').Signing} Signing
  * @typedef {import('./runsView').Settings} Settings
  */
 
+/** @type {Record<string, string | undefined>} */
+const TONE_COLOURS = {
+    good: 'testing.iconPassed',
+    bad: 'list.errorForeground',
+    warn: 'list.warningForeground',
+};
+
 /**
  * The Models list of the side bar: the checkpoints kept with
- * `zernel model save`.
+ * `zernel model save`, each with what is known of its signature.
  * @implements {vscode.TreeDataProvider<Model>}
  */
 class ModelsView {
@@ -26,6 +36,15 @@ class ModelsView {
         this.output = output;
         /** @type {Model[]} */
         this.models = [];
+        /** @type {Signing} */
+        this.signing = { available: null, keys: [] };
+        /**
+         * What the last check of a model found, with what the model was
+         * then. A model that was saved or signed again since is not the
+         * one that was checked.
+         * @type {Map<string, {state: ModelCheck['state'], of: string}>}
+         */
+        this.checks = new Map();
         this.readAt = 0;
         this.reading = false;
         /** @type {vscode.EventEmitter<void>} */
@@ -39,9 +58,10 @@ class ModelsView {
         }
         this.reading = true;
         try {
-            const models = await cli.listModels(this.settings().cli);
+            const found = await cli.readModels(this.settings().cli);
             // Newest first: the one just saved is the one looked for.
-            this.models = models.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+            this.models = found.models.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+            this.signing = found.signing;
             setStatus(this.models.length === 0 ? 'empty' : 'listed');
         } catch (error) {
             this.models = [];
@@ -55,24 +75,60 @@ class ModelsView {
         }
     }
 
+    /**
+     * The saved model with this label, if it is in the list.
+     * @param {string} label name:tag
+     */
+    find(label) {
+        return this.models.find((model) => `${model.name}:${model.tag}` === label) ?? null;
+    }
+
+    /**
+     * Keeps what a check of `model` found, for its row in the list.
+     * @param {Model} model
+     * @param {ModelCheck['state']} state
+     */
+    noteCheck(model, state) {
+        this.checks.set(`${model.name}:${model.tag}`, { state, of: identity(model) });
+        this.changed.fire();
+    }
+
+    /**
+     * What the last check of `model` found, if it was this model that was
+     * checked.
+     * @param {Model} model
+     */
+    checked(model) {
+        const check = this.checks.get(`${model.name}:${model.tag}`);
+        return check && check.of === identity(model) ? check.state : null;
+    }
+
     /** @param {Model} model */
     getTreeItem(model) {
-        const item = new vscode.TreeItem(`${model.name}:${model.tag}`, vscode.TreeItemCollapsibleState.None);
-        item.id = `${model.name}:${model.tag}`;
-        const parts = [];
-        if (model.version) {
-            parts.push(`v${model.version}`);
-        }
-        parts.push(format.memory(model.sizeBytes));
+        const label = `${model.name}:${model.tag}`;
+        const item = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.None);
+        item.id = label;
+        const signature = signatureWords(model, this.checked(model));
+        const parts = [signature.words, format.memory(model.sizeBytes)];
         const saved = format.when(model.savedAt);
         if (saved) {
             parts.push(`saved ${saved}`);
         }
         item.description = parts.join(' · ');
-        item.iconPath = new vscode.ThemeIcon('package');
-        item.contextValue = 'model';
+        const colour = TONE_COLOURS[signature.tone];
+        item.iconPath = new vscode.ThemeIcon(signature.icon, colour ? new vscode.ThemeColor(colour) : undefined);
+        item.contextValue = model.signature ? 'model.signed' : 'model.unsigned';
+        item.command = { command: 'zernel.models.open', title: 'Open Model', arguments: [model] };
+        item.accessibilityInformation = { label: `${label}, ${parts.join(', ')}` };
         const md = new vscode.MarkdownString();
-        md.appendMarkdown(`**${model.name}:${model.tag}**\n\n`);
+        md.appendMarkdown(`**${label}**\n\n`);
+        md.appendMarkdown(`Signature: ${signature.words}  \n`);
+        if (model.version) {
+            md.appendMarkdown(`Version: ${model.version}  \n`);
+        }
+        if (model.runId) {
+            md.appendMarkdown(`Run: \`${model.runId}\`  \n`);
+        }
         md.appendMarkdown(`Folder: \`${model.path.replace(/`/g, "'")}\`  \n`);
         if (model.gitCommit) {
             md.appendMarkdown(`Git commit: \`${model.gitCommit.replace(/`/g, "'")}\`  \n`);
@@ -86,6 +142,14 @@ class ModelsView {
     getChildren(parent) {
         return parent ? [] : this.models;
     }
+}
+
+/**
+ * What tells one saving and signing of a model from the next.
+ * @param {Model} model
+ */
+function identity(model) {
+    return `${model.savedAt}|${model.signature?.keyId ?? ''}`;
 }
 
 /** @param {'listed' | 'empty' | 'missing' | 'old' | 'error'} status */
