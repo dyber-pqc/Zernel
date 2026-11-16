@@ -40,7 +40,8 @@
     "onWebviewPanel:zernel.dataset",
     "onWebviewPanel:zernel.tools",
     "onWebviewPanel:zernel.model",
-    "onWebviewPanel:zernel.runsTable"
+    "onWebviewPanel:zernel.runsTable",
+    "onCustomEditor:zernel.parquet"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -168,7 +169,7 @@
       },
       {
         "view": "zernel.datasets",
-        "contents": "No data files in this folder.\nML Studio summarises .csv, .tsv, .jsonl and .ndjson files: what each column holds, what is missing, rows that are copies, and how often each label appears. Parquet files are not read yet.\n[Summarise a file](command:zernel.dataset.open)",
+        "contents": "No data files in this folder.\nML Studio reads .csv, .tsv, .jsonl, .ndjson and .parquet files: what each column holds, what is missing, rows that are copies, and how often each label appears, and the rows themselves, a page at a time.\n[Summarise a file](command:zernel.dataset.open)",
         "when": "zernel.datasets == 'empty'"
       },
       {
@@ -575,7 +576,7 @@
         },
         {
           "command": "zernel.dataset.open",
-          "when": "resourceExtname =~ /^\\.(csv|tsv|tab|jsonl|ndjson)$/i",
+          "when": "resourceExtname =~ /^\\.(csv|tsv|tab|jsonl|ndjson|parquet)$/i",
           "group": "zernel@2"
         },
         {
@@ -629,7 +630,7 @@
       "editor/title": [
         {
           "command": "zernel.dataset.open",
-          "when": "resourceExtname =~ /^\\.(csv|tsv|tab|jsonl|ndjson)$/i",
+          "when": "resourceExtname =~ /^\\.(csv|tsv|tab|jsonl|ndjson|parquet)$/i && activeCustomEditorId != 'zernel.parquet'",
           "group": "navigation@90"
         }
       ]
@@ -829,6 +830,18 @@
             ]
           }
         ]
+      }
+    ],
+    "customEditors": [
+      {
+        "viewType": "zernel.parquet",
+        "displayName": "Dataset Summary and Rows",
+        "selector": [
+          {
+            "filenamePattern": "*.parquet"
+          }
+        ],
+        "priority": "default"
       }
     ]
   },

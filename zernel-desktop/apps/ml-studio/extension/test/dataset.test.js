@@ -124,8 +124,8 @@ test('the page of a dataset words what zernel counted', () => {
         { name: 'stars', kind: 'integer', missing: 'none', distinct: '5', values: '1 to 5, mean 3.813, spread 1.2' },
         { name: 'label', kind: 'text', missing: 'none', distinct: '2', values: '3 characters' },
     ]);
-    assert.equal(page.preview.note, 'The first 2 of 1,000 rows.');
-    assert.deepEqual(page.preview.names, ['text', 'stars', 'label']);
+    // The rows are in the grid, not in the summary.
+    assert.equal(/** @type {any} */ (page).preview, undefined);
 });
 
 test('values are counted only for columns whose every value is known', () => {
@@ -158,7 +158,6 @@ test('a file with nothing to remark on says so, and an empty one says that', () 
     const empty = datasetPage(cli.parseProfile(JSON.stringify({ schema: 1, path: '/x/e.csv', format: 'csv', rows: 0, columns: [], preview: { rows: [] } })));
     assert.equal(empty.findingsEmpty, 'The file has no rows.');
     assert.equal(empty.countedFirst, null);
-    assert.equal(empty.preview.note, '');
 });
 
 test('rows too many to compare are said to be not counted, never none', () => {

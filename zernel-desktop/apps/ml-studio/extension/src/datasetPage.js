@@ -28,10 +28,10 @@ const format = require('./format');
  * @property {{name: string, kind: string, missing: string, distinct: string, values: string}[]} columns
  * @property {{name: string, bars: Bar[]}[]} counted columns whose every value is counted
  * @property {string | null} countedFirst the column to show the values of first
- * @property {{names: string[], rows: string[][], note: string}} preview
+ * @property {boolean} canOpen whether the editor can show the file itself: a Parquet file is not text
  */
 
-const FORMATS = /** @type {Record<string, string>} */ ({ csv: 'CSV', tsv: 'TSV', jsonl: 'JSON Lines' });
+const FORMATS = /** @type {Record<string, string>} */ ({ csv: 'CSV', tsv: 'TSV', jsonl: 'JSON Lines', parquet: 'Parquet' });
 
 /** @param {number} n */
 function whole(n) {
@@ -130,7 +130,8 @@ function datasetPage(dataset) {
     });
     const first = counted.find((c) => c.name === dataset.labelColumn) ?? counted[0] ?? null;
 
-    const shown = dataset.preview.length;
+    // The rows themselves are in the grid under the summary, which pages
+    // through the whole file: see rowsGrid.js.
     return {
         title: path.basename(dataset.path),
         folder: path.dirname(dataset.path),
@@ -156,16 +157,7 @@ function datasetPage(dataset) {
         })),
         counted,
         countedFirst: first ? first.name : null,
-        preview: {
-            names: dataset.columns.map((column) => column.name),
-            rows: dataset.preview,
-            note:
-                shown === 0
-                    ? ''
-                    : shown >= dataset.rows
-                      ? `All ${whole(dataset.rows)} rows.`
-                      : `The first ${whole(shown)} of ${whole(dataset.rows)} rows.`,
-        },
+        canOpen: dataset.format !== 'parquet',
     };
 }
 

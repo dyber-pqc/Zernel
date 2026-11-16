@@ -184,6 +184,17 @@ const MAX_OUTPUT = 64 * 1024 * 1024;
  */
 
 /**
+ * A page of the rows of a data file.
+ * @typedef {Object} RowsPage
+ * @property {string} format csv, tsv, jsonl or parquet
+ * @property {string[]} columns
+ * @property {number} from the first row of the page, counted from 0
+ * @property {(string | null)[][]} rows one value for each column, null where the row has none
+ * @property {number | null} total the rows of the file, when zernel knows it
+ * @property {boolean} more whether there are rows after the page
+ */
+
+/**
  * Why zernel could not be asked, or could not be understood.
  *  - missing: there is no such command on this machine
  *  - old: the command is there but has no JSON output
@@ -660,6 +671,36 @@ function parseProfile(output) {
 }
 
 /**
+ * @param {string} output what `zernel data rows <file> --json` printed
+ * @returns {RowsPage}
+ */
+function parseRows(output) {
+    const json = parseEnvelope(output, 'the rows of a dataset');
+    if (!Array.isArray(json.columns) || !Array.isArray(json.rows)) {
+        throw new CliError('format', 'The answer of zernel has no rows.');
+    }
+    const columns = json.columns.map((name) => (typeof name === 'string' ? name : String(name ?? '')));
+    /** @type {(string | null)[][]} */
+    const rows = [];
+    for (const raw of json.rows) {
+        if (!Array.isArray(raw)) {
+            continue;
+        }
+        // One value for each column, whatever the row held.
+        rows.push(columns.map((_, i) => (typeof raw[i] === 'string' ? raw[i] : raw[i] === null || raw[i] === undefined ? null : String(raw[i]))));
+    }
+    const total = finite(json.total);
+    return {
+        format: text(json.format) ?? '',
+        columns,
+        from: Math.max(0, finite(json.from) ?? 0),
+        rows,
+        total: total !== null && total >= 0 ? total : null,
+        more: json.more === true,
+    };
+}
+
+/**
  * Summarises a data file. A large file takes a while to read through, so
  * this waits far longer than the other questions do.
  * @param {string} binary
@@ -667,6 +708,20 @@ function parseProfile(output) {
  */
 async function profileDataset(binary, file) {
     return parseProfile(await run(binary, ['data', 'profile', file, '--json'], 180000));
+}
+
+/**
+ * A page of the rows of a data file. A page far down a large CSV file is
+ * found by reading the file up to it, so this waits as long as a summary.
+ * @param {string} binary
+ * @param {string} file
+ * @param {number} from the first row, counted from 0
+ * @param {number} count
+ */
+async function readRows(binary, file, from, count) {
+    const start = Number.isSafeInteger(from) && from >= 0 ? from : 0;
+    const size = Number.isSafeInteger(count) && count > 0 ? Math.min(count, 1000) : 100;
+    return parseRows(await run(binary, ['data', 'rows', file, '--json', '--from', String(start), '--count', String(size)], 180000));
 }
 
 /**
@@ -986,11 +1041,13 @@ module.exports = {
     parseList,
     parseModels,
     parseProfile,
+    parseRows,
     parseShow,
     parseSigning,
     parseTools,
     profileDataset,
     readModels,
+    readRows,
     run,
     saveModel,
     setNote,

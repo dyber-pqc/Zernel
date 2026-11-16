@@ -120,3 +120,95 @@ select:focus {
     text-align: right;
     white-space: nowrap;
 }
+
+/* ------------------------------------------------------------- the grid */
+
+.pager {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 10px;
+}
+
+.pager .where {
+    /* Wide enough for "Rows 24,901 to 25,000 of 25,000", so that the
+       buttons after it stay where they are from page to page. */
+    min-width: 31ch;
+    padding: 0 6px;
+    font-variant-numeric: tabular-nums;
+}
+
+.pager .go {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-left: 12px;
+}
+
+.pager input {
+    padding: 3px 6px;
+    border: 1px solid var(--vscode-input-border, var(--line));
+    border-radius: 2px;
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    font: inherit;
+}
+
+.pager input:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: 1px;
+}
+
+.go-problem {
+    color: var(--vscode-errorForeground);
+}
+
+button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+table.grid td,
+table.grid thead th {
+    max-width: 32ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* The number of a row stays in view when a wide table scrolls sideways. */
+table.grid .number {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--vscode-editor-background);
+    color: var(--quiet);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+table.grid thead .number {
+    z-index: 2;
+}
+
+/* A value the row does not have: a quiet dot, and words for a reader.
+   The words are placed in their cell: placed against the page, those of
+   the rows further down the scrolling box made the page itself longer. */
+table.grid td.none {
+    position: relative;
+}
+
+table.grid td.none::after {
+    content: '\00b7';
+    color: var(--quiet);
+}
+
+.sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}

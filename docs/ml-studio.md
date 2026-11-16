@@ -14,7 +14,7 @@ Everything is in the **Zernel ML Studio** pane.
 | List | What it shows | Where it comes from |
 |---|---|---|
 | Runs | The runs `zernel run` recorded, each with its state in words | `zernel exp list --json` |
-| Datasets | The `.csv`, `.tsv`, `.jsonl` and `.ndjson` files of the open folder | The folder |
+| Datasets | The `.csv`, `.tsv`, `.jsonl`, `.ndjson` and `.parquet` files of the open folder | The folder |
 | GPU memory | Memory in use on each GPU, or why there are no figures | `zerneld` |
 | Models | Checkpoints kept with `zernel model save`, each with what is known of its signature | `zernel model list --json` |
 | Model servers | Servers that answer on this machine or were added, and their models | The servers |
@@ -72,8 +72,19 @@ machine with a GPU.
 
 **Summarise Dataset** reads a data file from start to end and shows what
 each column holds, how many rows lack a value, rows that are exact copies,
-how often each value of a column appears (the balance of the classes), and
-the first rows. The reading is done by `zernel data profile`.
+and how often each value of a column appears (the balance of the
+classes). The reading is done by `zernel data profile`. A `.parquet` file
+opens in the same page when it is opened from the file list: the editor
+can show nothing of it otherwise, as it is not text.
+
+Under the summary, **Rows** is a grid of the rows as they are in the file,
+100 at a time, with First, Previous, Next, Last and Go to row. Its first
+page is read at once, so it is there before the summary of a large file
+is done. A value the row does not have is shown as a dot. The grid does
+not order or filter the rows: that needs the whole file read. The pages
+are read by `zernel data rows` ([cli.md](cli.md#zernel-data-rows-file)):
+a page far down a large CSV file takes as long as reading the file up to
+it, and a page of a Parquet file is read from the group of rows it is in.
 
 **Talk to a Model** opens a conversation with a model that a server
 offers. It sends your instructions as the system message, lets you set the
@@ -228,7 +239,10 @@ Conversations are kept in their tab. Closing the tab ends them.
 - It is not an AI coding assistant. **Add an AI Assistant** offers to
   install one (Continue) from the extension registry. That one is a
   separate project and needs a model you point it at.
-- Parquet files are not summarised yet.
+- The grid of rows does not order or filter them, and does not show
+  more than 100 rows at a time.
+- Parquet files are read, not written: `zernel data split` and `shard`
+  take the other formats only.
 - What a run used of the machine is seen in looks every few seconds, not
   measured without gaps, and only for the processes of the run. Power,
   temperature, disk and network are not looked at.

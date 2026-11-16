@@ -7,7 +7,7 @@ const path = require('node:path');
 const format = require('./format');
 
 /** The kinds of file zernel can summarise. */
-const EXTENSIONS = ['csv', 'tsv', 'tab', 'jsonl', 'ndjson'];
+const EXTENSIONS = ['csv', 'tsv', 'tab', 'jsonl', 'ndjson', 'parquet'];
 const PATTERN = `**/*.{${EXTENSIONS.join(',')}}`;
 /** Folders that hold no data of the user's own. */
 const SKIP = '**/{node_modules,.git,.venv,venv,env,__pycache__,.ipynb_checkpoints,site-packages}/**';

@@ -31,7 +31,7 @@ const chat = require('./src/chat');
 const { ServersView } = require('./src/serversView');
 const { ChatPanels } = require('./src/chatPanel');
 const { DatasetsView, EXTENSIONS: DATA_EXTENSIONS, PATTERN: DATA_PATTERN, isDataFile } = require('./src/datasetsView');
-const { DatasetPanels, VIEW_TYPE: DATASET_VIEW_TYPE } = require('./src/datasetPanel');
+const { DatasetPanels, PARQUET_EDITOR, VIEW_TYPE: DATASET_VIEW_TYPE } = require('./src/datasetPanel');
 const ollama = require('./src/ollama');
 const { ToolsView } = require('./src/toolsView');
 const { ToolsPanel, VIEW_TYPE: TOOLS_VIEW_TYPE } = require('./src/toolsPanel');
@@ -1485,6 +1485,10 @@ function activate(context) {
         serversTree.onDidChangeVisibility((event) => event.visible && void servers.refresh()),
         datasetsTree.onDidChangeVisibility((event) => event.visible && void datasets.refresh()),
         vscode.workspace.onDidChangeWorkspaceFolders(() => void datasets.refresh()),
+        // A .parquet file opens in its page: the editor can show nothing of it.
+        vscode.window.registerCustomEditorProvider(PARQUET_EDITOR, datasetPanels.parquetEditor(), {
+            supportsMultipleEditorsPerDocument: true,
+        }),
         vscode.window.registerWebviewPanelSerializer(DATASET_VIEW_TYPE, {
             /**
              * @param {vscode.WebviewPanel} panel
