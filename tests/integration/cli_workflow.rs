@@ -1032,17 +1032,102 @@ fn a_dataset_is_summarised_as_json() {
 }
 
 #[test]
+fn the_rows_of_a_dataset_are_given_a_page_at_a_time() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut content = String::from("id,text\n");
+    for i in 0..250 {
+        content.push_str(&format!("{i},\"line {i}, with a comma\"\n"));
+    }
+    std::fs::write(tmp.path().join("big.csv"), content).unwrap();
+
+    let first = zernel_at(
+        tmp.path(),
+        &["data", "rows", "big.csv", "--json", "--count", "100"],
+    );
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let json = json_of(&first);
+    assert_eq!(json["schema"], 1);
+    assert_eq!(json["format"], "csv");
+    assert_eq!(json["columns"][1], "text");
+    assert_eq!(json["rows"].as_array().unwrap().len(), 100);
+    assert_eq!(json["rows"][0][1], "line 0, with a comma");
+    assert_eq!(json["more"], true);
+    assert!(json["total"].is_null(), "not known before the end");
+
+    let last = json_of(&zernel_at(
+        tmp.path(),
+        &[
+            "data", "rows", "big.csv", "--json", "--from", "200", "--count", "100",
+        ],
+    ));
+    assert_eq!(last["from"], 200);
+    assert_eq!(last["rows"].as_array().unwrap().len(), 50);
+    assert_eq!(last["rows"][49][0], "249");
+    assert_eq!(last["total"], 250);
+    assert_eq!(last["more"], false);
+
+    let text = zernel_at(
+        tmp.path(),
+        &["data", "rows", "big.csv", "--from", "10", "--count", "2"],
+    );
+    let text = String::from_utf8_lossy(&text.stdout);
+    assert!(
+        text.starts_with("id\ttext\n10\tline 10, with a comma\n"),
+        "{text}"
+    );
+    assert!(text.contains("Rows 11 to 12. There are more."), "{text}");
+
+    // What is not a data file, and a folder, are refused.
+    std::fs::write(tmp.path().join("notes.txt"), "x").unwrap();
+    let refused = zernel_at(tmp.path(), &["data", "rows", "notes.txt", "--json"]);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains(".parquet"));
+    assert!(!zernel_at(tmp.path(), &["data", "rows", ".", "--json"])
+        .status
+        .success());
+}
+
+#[test]
 fn a_dataset_this_cannot_read_is_refused_not_guessed_at() {
     let tmp = tempfile::tempdir().unwrap();
-    std::fs::write(tmp.path().join("data.parquet"), b"PAR1").unwrap();
+    std::fs::write(tmp.path().join("sheet.xlsx"), b"PK").unwrap();
 
-    let json = zernel_at(tmp.path(), &["data", "profile", "data.parquet", "--json"]);
+    let json = zernel_at(tmp.path(), &["data", "profile", "sheet.xlsx", "--json"]);
     assert!(!json.status.success());
-    assert!(String::from_utf8_lossy(&json.stderr).contains(".csv, .tsv, .jsonl"));
+    let said = String::from_utf8_lossy(&json.stderr).to_string();
+    assert!(
+        said.contains(".csv, .tsv, .jsonl, .ndjson and .parquet"),
+        "{said}"
+    );
 
-    let text = zernel_at(tmp.path(), &["data", "profile", "data.parquet"]);
+    // Without --json a file of another kind is still counted, not read.
+    let text = zernel_at(tmp.path(), &["data", "profile", "sheet.xlsx"]);
     assert!(text.status.success());
-    assert!(String::from_utf8_lossy(&text.stdout).contains("Parquet files are not read yet."));
+    let shown = String::from_utf8_lossy(&text.stdout).to_string();
+    assert!(
+        shown.contains("Summaries are made of .csv, .tsv, .jsonl, .ndjson and .parquet files."),
+        "{shown}"
+    );
+
+    // A file that is named as Parquet and is not.
+    std::fs::write(tmp.path().join("data.parquet"), b"PAR1").unwrap();
+    for args in [
+        &["data", "profile", "data.parquet", "--json"][..],
+        &["data", "profile", "data.parquet"][..],
+        &["data", "rows", "data.parquet", "--json"][..],
+    ] {
+        let refused = zernel_at(tmp.path(), args);
+        assert!(!refused.status.success(), "{args:?}");
+        let said = String::from_utf8_lossy(&refused.stderr).to_string();
+        assert!(
+            said.contains("could not be read as a Parquet file"),
+            "{args:?}: {said}"
+        );
+    }
 }
 
 #[cfg(unix)]

@@ -554,7 +554,9 @@ same day so that an editor could be built on it (Zernel ML Studio,
   CSV, TSV and JSON Lines, with `--json`. It no longer calls Python, and
   for a Parquet file it says that those are not read yet, where it used
   to fail without a word. `data split`, `shard` and `benchmark` were
-  still broken then; the next list covers them.
+  still broken then; the next list covers them. Parquet files are read
+  since 2026-11-16, and `data rows` gives the rows a page at a time
+  (docs/cli.md).
 
 Checked by the unit tests and by integration tests that run, fail,
 interrupt and kill real scripts.

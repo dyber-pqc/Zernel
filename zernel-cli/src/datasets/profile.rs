@@ -3,12 +3,13 @@
 //! A summary of a table of data: what each column holds, what is missing
 //! and what repeats.
 //!
-//! Reads CSV, TSV and JSON Lines in one pass without loading the file, so
-//! it works on files larger than memory. `zernel data profile` prints it,
+//! Reads CSV, TSV, JSON Lines and Parquet in one pass without loading the
+//! file, so it works on files larger than memory. `zernel data profile` prints it,
 //! and with `--json` gives it to other programs, Zernel ML Studio first
 //! among them. The JSON is a contract: `schema` goes up when a field is
 //! removed or changes meaning.
 
+use super::pq::{Held, ParquetFile};
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::collections::hash_map::DefaultHasher;
@@ -59,6 +60,7 @@ pub enum Format {
     Csv,
     Tsv,
     Jsonl,
+    Parquet,
 }
 
 impl Format {
@@ -69,6 +71,8 @@ impl Format {
             "csv" => Some(Format::Csv),
             "tsv" | "tab" => Some(Format::Tsv),
             "jsonl" | "ndjson" => Some(Format::Jsonl),
+            // Not .pq: Power Query files end so too.
+            "parquet" => Some(Format::Parquet),
             _ => None,
         }
     }
@@ -78,6 +82,7 @@ impl Format {
             Format::Csv => "CSV",
             Format::Tsv => "TSV",
             Format::Jsonl => "JSON Lines",
+            Format::Parquet => "Parquet",
         }
     }
 }
@@ -93,7 +98,7 @@ pub enum Kind {
     /// true and false.
     Boolean,
     Text,
-    /// Lists or objects (JSON Lines only).
+    /// Lists or objects (JSON Lines and Parquet).
     Nested,
     /// More than one of the above.
     Mixed,
@@ -177,10 +182,18 @@ pub struct Profile {
 pub fn profile(path: &Path, preview_rows: usize, header: bool) -> Result<Profile> {
     let format = Format::of(path).ok_or_else(|| {
         anyhow::anyhow!(
-            "{} is not a kind of file this reads. It reads .csv, .tsv, .jsonl and .ndjson.",
+            "{} is not a kind of file this reads. It reads .csv, .tsv, .jsonl, .ndjson and .parquet.",
             path.display()
         )
     })?;
+    if format == Format::Parquet {
+        let size_bytes = std::fs::metadata(path)
+            .with_context(|| format!("cannot open {}", path.display()))?
+            .len();
+        let mut table = Table::new(preview_rows);
+        read_parquet(path, &mut table)?;
+        return Ok(table.finish(path, format, size_bytes));
+    }
     let file =
         std::fs::File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     let size_bytes = file.metadata()?.len();
@@ -189,7 +202,7 @@ pub fn profile(path: &Path, preview_rows: usize, header: bool) -> Result<Profile
     let mut table = Table::new(preview_rows);
     match format {
         Format::Csv | Format::Tsv => read_delimited(reader, format, header, &mut table)?,
-        Format::Jsonl => read_json_lines(reader, &mut table)?,
+        Format::Jsonl | Format::Parquet => read_json_lines(reader, &mut table)?,
     }
     Ok(table.finish(path, format, size_bytes))
 }
@@ -694,7 +707,7 @@ pub(crate) fn sniff_delimiter(start: &[u8]) -> u8 {
 
 /// Column names that are all there and all different: an empty one becomes
 /// "column 3", and a repeated one "name (2)".
-fn unique_names(names: Vec<String>, width: usize) -> Vec<String> {
+pub(crate) fn unique_names(names: Vec<String>, width: usize) -> Vec<String> {
     let mut used: HashMap<String, u32> = HashMap::new();
     (0..width.max(names.len()))
         .map(|i| {
@@ -712,6 +725,44 @@ fn unique_names(names: Vec<String>, width: usize) -> Vec<String> {
             }
         })
         .collect()
+}
+
+// ---------------------------------------------------------------- Parquet
+
+/// A Parquet file says what its columns are and what kind each value is,
+/// so nothing is guessed from text here: see `super::pq`.
+fn read_parquet(path: &Path, table: &mut Table) -> Result<()> {
+    let file = ParquetFile::open(path)?;
+    table.columns = unique_names(file.columns.clone(), file.columns.len())
+        .into_iter()
+        .map(Gather::named)
+        .collect();
+    file.rows_from(0, |row| {
+        let mut hasher = DefaultHasher::new();
+        let keep = table.preview.len() < table.preview_rows;
+        let mut shown_row = Vec::with_capacity(if keep { row.len() } else { 0 });
+        for (column, value) in table.columns.iter_mut().zip(&row) {
+            let shown = value.shown().unwrap_or_default();
+            shown.hash(&mut hasher);
+            let cell = match value {
+                Held::Missing => Cell::Missing,
+                Held::Integer(x, _) => Cell::Integer(*x),
+                Held::Fraction(x, _) => Cell::Fraction(*x),
+                Held::Boolean(_) => Cell::Boolean,
+                Held::Text(text) => Cell::Text(text),
+                Held::Nested(_) => Cell::Nested,
+            };
+            column.add(cell, shown);
+            if keep {
+                shown_row.push(shorten(shown));
+            }
+        }
+        if keep {
+            table.preview.push(shown_row);
+        }
+        table.count_row(hasher.finish());
+        Ok(true)
+    })
 }
 
 // ------------------------------------------------------------- JSON Lines
@@ -1172,10 +1223,62 @@ mod tests {
     #[test]
     fn a_file_this_cannot_read_is_refused_with_what_it_can() {
         let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.xlsx");
+        std::fs::write(&path, b"PK").unwrap();
+        let error = profile(&path, 50, true).unwrap_err().to_string();
+        assert!(error.contains(".csv, .tsv, .jsonl"), "{error}");
+        assert!(error.contains(".parquet"), "{error}");
+
+        // A file that is called Parquet and is not.
         let path = dir.path().join("data.parquet");
         std::fs::write(&path, b"PAR1").unwrap();
         let error = profile(&path, 50, true).unwrap_err().to_string();
-        assert!(error.contains(".csv, .tsv, .jsonl"), "{error}");
+        assert!(
+            error.contains("could not be read as a Parquet file"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_parquet_file_is_summarised_by_what_it_says_its_values_are() {
+        use crate::datasets::pq::testing::{numbered, write};
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("table.parquet");
+        write(
+            &path,
+            &numbered(200),
+            64,
+            parquet::basic::Compression::SNAPPY,
+        );
+        let profile = profile(&path, 5, true).unwrap();
+        assert_eq!(profile.format, Format::Parquet);
+        assert_eq!(profile.rows, 200);
+        let column_kinds: Vec<&str> = profile.columns.iter().map(|c| c.kind.label()).collect();
+        assert_eq!(column_kinds, ["integer", "number", "text", "boolean"]);
+        // Three of the columns lack enough values to be worth saying.
+        assert_eq!(kinds(&profile), ["missing", "missing", "missing"]);
+        assert_eq!(profile.preview.rows.len(), 5);
+        assert_eq!(profile.preview.rows[1], ["1", "0.5", "dog", "false"]);
+        assert_eq!(profile.duplicate_rows, Some(0));
+
+        let id = column(&profile, "id");
+        assert_eq!(
+            (id.missing, id.distinct, id.min, id.max),
+            (0, 200, Some(0.0), Some(199.0))
+        );
+        // Every seventh score, every fifth label and every eleventh check
+        // is left out of the file.
+        let score = column(&profile, "score");
+        assert_eq!(score.missing, 29);
+        // Row 199 is one of those without a score.
+        assert_eq!(score.max, Some(99.0));
+        let label = column(&profile, "label");
+        assert_eq!(label.missing, 40);
+        assert_eq!(label.distinct, 2);
+        assert_eq!(label.top[0].value, "cat");
+        assert_eq!(column(&profile, "checked").missing, 19);
+        assert_eq!(profile.label_column.as_deref(), Some("label"));
+        assert!(to_text(&profile).contains("Parquet"));
     }
 
     #[test]

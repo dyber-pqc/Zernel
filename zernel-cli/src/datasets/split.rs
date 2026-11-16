@@ -161,12 +161,20 @@ fn format_of(path: &Path) -> Result<Format> {
     if !path.exists() {
         bail!("path not found: {}", path.display());
     }
-    Format::of(path).ok_or_else(|| {
+    let format = Format::of(path).ok_or_else(|| {
         anyhow::anyhow!(
             "{} is not a kind of file this reads. It reads .csv, .tsv, .jsonl and .ndjson.",
             path.display()
         )
-    })
+    })?;
+    if format == Format::Parquet {
+        // Parquet files are read. Writing them is another matter.
+        bail!(
+            "{} is a Parquet file. It can be summarised and its rows shown, but new files are made of .csv, .tsv, .jsonl and .ndjson files only.",
+            path.display()
+        );
+    }
+    Ok(format)
 }
 
 // ----------------------------------------------------------- reading rows
@@ -196,6 +204,11 @@ fn for_each_row(
                 each(&line)?;
             }
         }
+        // Refused before it gets here: see `format_of`.
+        Format::Parquet => bail!(
+            "{} is a Parquet file, which is read and not split",
+            path.display()
+        ),
         Format::Csv | Format::Tsv => {
             let mut parsed = BufReader::with_capacity(1 << 20, open()?);
             let delimiter = match format {

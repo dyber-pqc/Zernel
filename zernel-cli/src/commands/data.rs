@@ -3,7 +3,7 @@
 //! zernel data: looking at datasets and preparing them.
 
 use crate::datasets::profile::{self, thousands};
-use crate::datasets::{readspeed, split};
+use crate::datasets::{readspeed, rows, split};
 use anyhow::{Context, Result};
 use clap::Subcommand;
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ use std::process::Command;
 pub enum DataCommands {
     /// Summarise a dataset: columns, kinds, missing values, copies of rows
     Profile {
-        /// A .csv, .tsv, .jsonl or .ndjson file, or a folder to count
+        /// A .csv, .tsv, .jsonl, .ndjson or .parquet file, or a folder to count
         path: String,
         /// Print JSON for other programs to read (one file only)
         #[arg(long)]
@@ -21,6 +21,23 @@ pub enum DataCommands {
         /// With a file: how many rows to show as they are
         #[arg(long, default_value_t = profile::DEFAULT_PREVIEW_ROWS)]
         rows: usize,
+        /// The first line of the file is data, not column names
+        #[arg(long)]
+        no_header: bool,
+    },
+    /// Show the rows of a dataset, a page at a time
+    Rows {
+        /// A .csv, .tsv, .jsonl, .ndjson or .parquet file
+        path: String,
+        /// The first row to show. The first row of the file is 0
+        #[arg(long, default_value_t = 0)]
+        from: u64,
+        /// How many rows to show, 1000 at most
+        #[arg(long, default_value_t = rows::DEFAULT_COUNT)]
+        count: usize,
+        /// Print JSON for other programs to read
+        #[arg(long)]
+        json: bool,
         /// The first line of the file is data, not column names
         #[arg(long)]
         no_header: bool,
@@ -123,7 +140,7 @@ pub async fn run(cmd: DataCommands) -> Result<()> {
                 }
                 if json {
                     anyhow::bail!(
-                        "{path} is not a kind of file this reads. It reads .csv, .tsv, .jsonl and .ndjson."
+                        "{path} is not a kind of file this reads. It reads .csv, .tsv, .jsonl, .ndjson and .parquet."
                     );
                 }
                 let size = p.metadata()?.len();
@@ -132,10 +149,7 @@ pub async fn run(cmd: DataCommands) -> Result<()> {
                 println!("{}", "=".repeat(60));
                 println!("  Type:     file ({ext})");
                 println!("  Size:     {}", format_size(size));
-                println!("  Summaries are made of .csv, .tsv, .jsonl and .ndjson files.");
-                if ext.eq_ignore_ascii_case("parquet") {
-                    println!("  Parquet files are not read yet.");
-                }
+                println!("  Summaries are made of .csv, .tsv, .jsonl, .ndjson and .parquet files.");
             } else {
                 if json {
                     anyhow::bail!("--json summarises one file, and {path} is a folder");
@@ -187,6 +201,28 @@ pub async fn run(cmd: DataCommands) -> Result<()> {
                 for (ext, count) in sorted.iter().take(10) {
                     println!("    .{ext}: {count} files");
                 }
+            }
+        }
+
+        DataCommands::Rows {
+            path,
+            from,
+            count,
+            json,
+            no_header,
+        } => {
+            let p = Path::new(&path);
+            if p.is_dir() {
+                anyhow::bail!("{path} is a folder. Rows are shown of one data file.");
+            }
+            if !p.exists() {
+                anyhow::bail!("path not found: {path}");
+            }
+            let page = rows::page(p, from, count, !no_header)?;
+            if json {
+                println!("{}", serde_json::to_string(&page)?);
+            } else {
+                print!("{}", rows::to_text(&page));
             }
         }
 

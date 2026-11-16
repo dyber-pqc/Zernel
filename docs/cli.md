@@ -668,7 +668,9 @@ command fails.
 ```bash
 zernel data profile ./reviews.csv      # Columns, kinds, missing values, copies of rows
 zernel data profile ./reviews.csv --json   # The same for other programs
+zernel data profile ./train.parquet    # Parquet files too
 zernel data profile ./images/          # Dir: file count, extensions, total size
+zernel data rows ./train.parquet --from 5000 --count 100   # The rows themselves, a page at a time
 zernel data split ./reviews.csv --train 0.8 --val 0.1 --seed 42   # New train, val and test files
 zernel data shard ./reviews.csv --shards 8   # New files of equal size
 zernel data cache ./data --to /nvme/cache   # rsync to fast storage
@@ -713,9 +715,9 @@ shows the disk.
 
 ### `zernel data profile <file>`
 
-Reads a `.csv`, `.tsv`, `.jsonl` or `.ndjson` file from start to end, one
-row at a time, and summarises it. The file is not loaded into memory and
-is not changed. Parquet files are not read yet.
+Reads a `.csv`, `.tsv`, `.jsonl`, `.ndjson` or `.parquet` file from start
+to end, one row at a time, and summarises it. The file is not loaded into
+memory and is not changed.
 
 ```
 Dataset: data/reviews.csv
@@ -746,7 +748,7 @@ What it works out, and how:
 | Separator | The tab for `.tsv`. Otherwise whichever of `,` `;` tab `\|` appears most in the first line, outside quotes |
 | Header | The first line, unless `--no-header`. An empty name becomes `column 3`, a repeated one `name (2)` |
 | Missing | An empty value, and `NA`, `N/A`, `NaN`, `null`, `None` in any case. In JSON Lines also a key the row does not have |
-| Kind | `integer`, `number`, `boolean`, `text`, `nested` (lists and objects in JSON Lines), `mixed` or `empty` |
+| Kind | `integer`, `number`, `boolean`, `text`, `nested` (lists and objects in JSON Lines and Parquet), `mixed` or `empty`. A Parquet file says what each column holds, and that is taken as it is: see below |
 | Different values | Counted exactly up to 10,000 per column. Past that the count is "10,000 or more" and no most frequent values are given |
 | Copies of rows | Rows identical to an earlier one, up to 5,000,000 rows. Past that they are not counted, and the summary says so |
 | Labels | A column named `label`, `labels`, `target`, `class`, `category`, `y`, `sentiment` or `intent` with 2 to 100 different values |
@@ -754,6 +756,56 @@ What it works out, and how:
 
 The columns of a JSON Lines file are listed by name, not in the order the
 file has them.
+
+**Parquet files** are read with the `parquet` crate of the Apache Arrow
+project, which reads files compressed with Snappy, Zstandard, gzip, LZ4
+or Brotli. Encrypted files are not read. Files written by pyarrow, pandas
+and polars, in both versions of the format and with groups of rows of any
+size, have been tried. What a value is:
+
+| In the file | Kind | Shown as |
+|---|---|---|
+| Whole numbers of any width, signed or not | `integer` | The number |
+| Floating point and decimal numbers | `number` | The number. A NaN counts as missing: the usual writers mark a missing number so |
+| Booleans | `boolean` | `true`, `false` |
+| Strings, and dictionary-encoded ones (pandas categories) | `text` | The string |
+| Dates and times | `text` | `2026-01-01`, `2026-01-01 00:00:00.000`. A timestamp the file marks as UTC ends in `+00:00`. One it does not, as pyarrow and pandas write a timestamp without a time zone, is shown without one |
+| Bytes that are not text | `text` | `(3 bytes: c1 c1 c1)`. A longer value is cut after 16 bytes, with a digest of all of them, so that values that begin alike still count as different |
+| Lists, maps and structs | `nested` | `["x", "y"]`, `{a: 1, b: [1, 2]}` |
+
+`--no-header` means nothing for a Parquet file: its columns have names.
+`zernel data split` and `shard` do not take Parquet files: they write new
+files in the format they read.
+
+### `zernel data rows <file>`
+
+Gives the rows of a data file as they are, a page at a time: what a grid
+shows. Nothing is changed.
+
+```bash
+zernel data rows train.parquet                         # The first 100 rows
+zernel data rows train.parquet --from 5000 --count 50  # Rows 5,001 to 5,050
+zernel data rows reviews.csv --json
+```
+
+`--from` is counted from 0. `--count` is 100 unless given, and 1,000 at
+most. The text output is one line of column names, the rows with a tab
+between the values, and a line that says which rows these are.
+
+A Parquet file is entered at the group of rows the page starts in, so a
+page far down a large file comes as fast as the first. A CSV, TSV or JSON
+Lines file has no such way in: it is read from its first line up to the
+page. Tried with 5,000,000 rows: the last page took 0.3 s in a Parquet
+file and 0.6 s in the same rows as an 87 MB CSV file, on a build of
+zernel made for debugging.
+
+`--json` prints one object with `schema` 1: `path`, `format`, `columns`,
+`from`, `rows` (a list for each row, one value for each column: the value
+as text, or `null` where the row has none; a value longer than 400
+characters is cut and ends in `...`), `total` (the rows of the file, or
+`null` where that is not known without reading on: a CSV, TSV or JSON
+Lines page that did not reach the end of the file) and `more` (whether
+rows follow).
 
 `--json` prints one JSON object with `schema` 1: `path`, `format`,
 `size_bytes`, `rows`, `duplicate_rows` (`null` when not counted),

@@ -842,6 +842,20 @@ mod tests {
         assert!(summary.rss_peak_mib.unwrap() > 0.0);
         assert!(summary.cpu_peak.unwrap() > 20.0, "{summary:?}");
         assert_eq!(read(tmp.path()).len(), summary.samples);
-        assert_eq!(read_summary(tmp.path()), Some(summary));
+        // The summary on disk is the same one. Its figures went through
+        // text and back, which can move the last digit of a number.
+        let kept = read_summary(tmp.path()).expect("a summary was written");
+        assert_eq!(kept.samples, summary.samples);
+        assert_eq!(kept.gpu, summary.gpu);
+        for (kept, seen) in [
+            (kept.cpu_mean, summary.cpu_mean),
+            (kept.cpu_peak, summary.cpu_peak),
+            (kept.rss_peak_mib, summary.rss_peak_mib),
+        ] {
+            assert!(
+                (kept.unwrap() - seen.unwrap()).abs() < 1e-9,
+                "{kept:?} {seen:?}"
+            );
+        }
     }
 }

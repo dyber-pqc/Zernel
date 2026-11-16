@@ -42,6 +42,10 @@ zeroize = "1"
 # zernel pqc scan and fix: the readiness daemon's report types and its
 # D-Bus client.
 zernel-pqcd = { path = "../zernel-pqcd" }
+# zernel data: reading Parquet files. Only the reader of records is used,
+# without Arrow. The usual compressions of Parquet files are named, so
+# that a file written with any of them can be read.
+parquet = { version = "60", default-features = false, features = ["snap", "zstd", "flate2-zlib-rs", "lz4", "brotli"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
