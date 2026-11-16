@@ -162,6 +162,9 @@ class RunPanels {
             case 'editNote':
                 void vscode.commands.executeCommand('zernel.runs.note', entry.id);
                 break;
+            case 'askModel':
+                void vscode.commands.executeCommand('zernel.chat.askAboutRun', id);
+                break;
             case 'saveModel': {
                 // Only a file the run is listed to have written, in the
                 // folder it was started in.

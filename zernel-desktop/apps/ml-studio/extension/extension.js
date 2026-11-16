@@ -30,6 +30,8 @@ const { RunsTablePanel, VIEW_TYPE: RUNS_TABLE_VIEW_TYPE } = require('./src/runsT
 const chat = require('./src/chat');
 const { ServersView } = require('./src/serversView');
 const { ChatPanels } = require('./src/chatPanel');
+const { ToolServer } = require('./src/toolServer');
+const { shortRun } = require('./src/assistant');
 const { DatasetsView, EXTENSIONS: DATA_EXTENSIONS, PATTERN: DATA_PATTERN, isDataFile } = require('./src/datasetsView');
 const { DatasetPanels, PARQUET_EDITOR, VIEW_TYPE: DATASET_VIEW_TYPE } = require('./src/datasetPanel');
 const ollama = require('./src/ollama');
@@ -112,7 +114,22 @@ function activate(context) {
     };
     const servers = new ServersView(addedServers, keyFor);
     const serversTree = vscode.window.createTreeView('zernel.servers', { treeDataProvider: servers });
-    const chats = new ChatPanels(context, keyFor, () => servers.answering(), output);
+    // zernel's tool server, for models that may look at runs, models and
+    // data files. Data files are read in the open folders only, and with
+    // no folder open, nowhere.
+    const toolServer = new ToolServer(
+        () => {
+            const folders = (vscode.workspace.workspaceFolders ?? []).filter((folder) => folder.uri.scheme === 'file');
+            const roots = folders.flatMap((folder) => ['--root', folder.uri.fsPath]);
+            return {
+                command: settings().cli,
+                args: ['mcp', ...(roots.length > 0 ? roots : ['--no-data'])],
+                cwd: folders[0]?.uri.fsPath ?? os.homedir(),
+            };
+        },
+        { log: (line) => output.info(`zernel mcp: ${line}`), version: String(context.extension.packageJSON.version ?? '0') },
+    );
+    const chats = new ChatPanels(context, keyFor, () => servers.answering(), output, toolServer);
 
     const datasets = new DatasetsView();
     const datasetsTree = vscode.window.createTreeView('zernel.datasets', { treeDataProvider: datasets });
@@ -977,6 +994,56 @@ function activate(context) {
         }
     };
 
+    /**
+     * Opens a conversation about a run, with the model looking at it
+     * through zernel's tools. The question is written in the box, not
+     * sent: what is asked stays the user's to choose.
+     * @param {unknown} [target] a row of the list, or the id of a run
+     */
+    const askAboutRun = async (target) => {
+        const run = await pickRun(target, 'Ask a model about a run');
+        if (!run) {
+            return;
+        }
+        const answering = await servers.answering();
+        // Models on this machine first: with them nothing leaves it.
+        const choices = answering
+            .flatMap(({ endpoint, models: offered }) =>
+                offered.map((model) => ({ label: model, description: endpoint.name, detail: chat.destination(endpoint), endpoint, model })),
+            )
+            .sort((a, b) => Number(chat.place(b.endpoint.url).local) - Number(chat.place(a.endpoint.url).local));
+        if (choices.length === 0) {
+            const answer = await vscode.window.showInformationMessage(
+                'No model server is answering.',
+                {
+                    modal: true,
+                    detail: "A model looks at the run through zernel's tools. Start a model server on this machine, for example Ollama, or add the address of one that runs somewhere else.",
+                },
+                'Install Ollama on This Machine',
+                'Add a Model Server',
+            );
+            if (answer === 'Install Ollama on This Machine') {
+                await vscode.commands.executeCommand('zernel.tools.installOllama');
+            } else if (answer === 'Add a Model Server') {
+                await addServer();
+            }
+            return;
+        }
+        const choice =
+            choices.length === 1
+                ? choices[0]
+                : await vscode.window.showQuickPick(choices, {
+                      title: `Ask which model about ${run.name} (${shortRun(run.id)})?`,
+                      placeHolder: 'A model. One that takes tools: most recent ones do',
+                      matchOnDescription: true,
+                  });
+        if (choice) {
+            chats.start(choice.endpoint, choice.model, {
+                draft: `Look at run ${run.id} and tell me how it went, and whether anything in it looks wrong.`,
+            });
+        }
+    };
+
     const addServer = async () => {
         const url = await vscode.window.showInputBox({
             title: 'Add a model server (1 of 2)',
@@ -1478,13 +1545,20 @@ function activate(context) {
         vscode.commands.registerCommand('zernel.servers.removeModel', removeModel),
         vscode.commands.registerCommand('zernel.newProject', newProject),
         vscode.commands.registerCommand('zernel.chat.open', openChat),
+        vscode.commands.registerCommand('zernel.chat.askAboutRun', askAboutRun),
+        toolServer,
         vscode.commands.registerCommand('zernel.chat.addServer', addServer),
         vscode.commands.registerCommand('zernel.chat.removeServer', removeServer),
         vscode.commands.registerCommand('zernel.chat.setKey', setKey),
         vscode.commands.registerCommand('zernel.dataset.open', openDataset),
         serversTree.onDidChangeVisibility((event) => event.visible && void servers.refresh()),
         datasetsTree.onDidChangeVisibility((event) => event.visible && void datasets.refresh()),
-        vscode.workspace.onDidChangeWorkspaceFolders(() => void datasets.refresh()),
+        vscode.workspace.onDidChangeWorkspaceFolders(() => {
+            void datasets.refresh();
+            // The folders the tools may read data in changed: the server
+            // starts again with them when next wanted.
+            toolServer.stop();
+        }),
         // A .parquet file opens in its page: the editor can show nothing of it.
         vscode.window.registerCustomEditorProvider(PARQUET_EDITOR, datasetPanels.parquetEditor(), {
             supportsMultipleEditorsPerDocument: true,
@@ -1573,6 +1647,9 @@ function activate(context) {
         vscode.workspace.onDidChangeConfiguration((event) => {
             if (event.affectsConfiguration('zernel')) {
                 refreshAll();
+            }
+            if (event.affectsConfiguration('zernel.cliPath')) {
+                toolServer.stop();
             }
         }),
         // Pages that were open when the editor was closed come back.

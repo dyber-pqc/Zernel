@@ -21,7 +21,7 @@
  * @typedef {{type: 'paragraph', spans: Span[]}
  *   | {type: 'heading', level: number, spans: Span[]}
  *   | {type: 'code', lang: string, text: string, open: boolean}
- *   | {type: 'list', ordered: boolean, items: Span[][]}
+ *   | {type: 'list', ordered: boolean, start?: number, items: Span[][]}
  *   | {type: 'quote', spans: Span[]}
  *   | {type: 'rule'}} Block
  */
@@ -183,7 +183,15 @@ function parse(text) {
                 }
                 i += 1;
             }
-            blocks.push({ type: 'list', ordered, items: items.map(inline) });
+            /** @type {Block} */
+            const list = { type: 'list', ordered, items: items.map(inline) };
+            // A numbered list that goes on after a paragraph keeps its
+            // numbers: models put a blank line between "1." and "2.".
+            const start = ordered ? Number(/** @type {RegExpExecArray} */ (NUMBERED.exec(line))[2]) : 1;
+            if (start !== 1) {
+                list.start = start;
+            }
+            blocks.push(list);
             continue;
         }
 

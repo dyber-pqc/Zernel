@@ -257,3 +257,60 @@ button.primary {
 button.primary:hover {
     background: var(--vscode-button-hoverBackground);
 }
+
+/* ------------------------------------------- what the model may look at */
+
+label.tools {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    margin-top: 10px;
+    cursor: pointer;
+}
+
+label.tools input {
+    width: auto;
+    margin: 3px 0 0;
+    flex: none;
+}
+
+label.tools small {
+    display: block;
+    margin-top: 2px;
+    color: var(--quiet);
+    font-size: 0.9em;
+}
+
+/* What the model looked up for a reply, above the reply. */
+.steps {
+    margin: 6px 0 4px;
+    padding: 0;
+    list-style: none;
+}
+
+.steps li + li {
+    margin-top: 2px;
+}
+
+.step summary {
+    color: var(--quiet);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.step.failed summary {
+    color: var(--vscode-errorForeground, var(--quiet));
+}
+
+.step pre {
+    max-height: 320px;
+    margin: 6px 0 8px;
+    padding: 8px 10px;
+    overflow: auto;
+    border: 1px solid var(--line);
+    background: var(--vscode-textCodeBlock-background, transparent);
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 0.9em;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}

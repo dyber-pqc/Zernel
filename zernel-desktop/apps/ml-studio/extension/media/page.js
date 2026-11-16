@@ -90,6 +90,7 @@
         }
         if (page && page.mode === 'run') {
             actions.appendChild(button('Compare with another run', { type: 'compare', id: head.id }));
+            actions.appendChild(button('Ask a model about it', { type: 'askModel', id: head.id }));
         }
         actions.appendChild(button('Copy ID', { type: 'copyId', id: head.id }));
 

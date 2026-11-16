@@ -19,8 +19,9 @@
 
     /**
      * @typedef {{type: string, text: string}} Span
-     * @typedef {{type: string, spans?: Span[], level?: number, lang?: string, text?: string, open?: boolean, ordered?: boolean, items?: Span[][]}} Block
-     * @typedef {{role: string, blocks: Block[], raw: string, note: string, problem: string, pending: boolean}} Turn
+     * @typedef {{type: string, spans?: Span[], level?: number, lang?: string, text?: string, open?: boolean, ordered?: boolean, start?: number, items?: Span[][]}} Block
+     * @typedef {{label: string, result: string, failed: boolean, pending: boolean}} Step
+     * @typedef {{role: string, blocks: Block[], raw: string, note: string, problem: string, pending: boolean, steps?: Step[]}} Turn
      */
 
     /**
@@ -91,6 +92,9 @@
             }
             case 'list': {
                 const node = el(block.ordered ? 'ol' : 'ul');
+                if (block.ordered && block.start) {
+                    node.setAttribute('start', String(block.start));
+                }
                 for (const item of block.items ?? []) {
                     const li = el('li');
                     li.appendChild(inline(item));
@@ -119,12 +123,30 @@
      */
     function turnNode(turn, model) {
         const mine = turn.role === 'user';
+        const steps = turn.steps ?? [];
         const body = el('div', { class: 'said' }, turn.blocks.map(blockNode));
         if (turn.pending && turn.blocks.length === 0) {
-            body.appendChild(el('p', { class: 'quiet', text: 'Waiting for the first word.' }));
+            const looking = steps.some((step) => step.pending);
+            body.appendChild(el('p', { class: 'quiet', text: looking ? 'Looking it up.' : 'Waiting for the first word.' }));
+        }
+        // What the model looked up for this reply, each with what it was
+        // given, so that the reply can be checked against it.
+        let list = null;
+        if (steps.length > 0) {
+            list = el('ul', { class: 'steps' });
+            list.setAttribute('aria-label', 'What the model looked up');
+            for (const step of steps) {
+                const summary = el('summary', { text: step.pending ? `${step.label} …` : step.failed ? `${step.label}: not done` : step.label });
+                const details = el('details', { class: step.failed ? 'step failed' : 'step' }, [summary]);
+                if (step.result) {
+                    details.appendChild(el('pre', { text: step.result }));
+                }
+                list.appendChild(el('li', {}, [details]));
+            }
         }
         const node = el('article', { class: mine ? 'turn mine' : 'turn' }, [
             el('div', { class: 'who', text: mine ? 'You' : model }),
+            list,
             body,
         ]);
         if (turn.problem) {
@@ -222,10 +244,24 @@
             ]),
         ]);
 
+        // Whether the model may look at runs, models and data files. Shown,
+        // not tucked away: for a server somewhere else it decides what
+        // leaves the machine.
+        const toolsBox = /** @type {HTMLInputElement} */ (el('input'));
+        toolsBox.type = 'checkbox';
+        toolsBox.checked = conversation.tools;
+        toolsBox.addEventListener('change', () => vscode.postMessage({ type: 'tools', on: toolsBox.checked }));
+        const toolsHint = el('small', { text: conversation.toolsHint });
+        const toolsRow = el('label', { class: 'tools' }, [
+            toolsBox,
+            el('span', {}, [el('span', { text: 'Let the model look at your runs, saved models and data files' }), toolsHint]),
+        ]);
+
         const title = el('h1');
         const header = el('header', {}, [
             el('div', { class: 'title' }, [title, button('Change model', () => vscode.postMessage({ type: 'changeModel' }))]),
             where,
+            toolsRow,
             settings,
         ]);
 
@@ -252,10 +288,10 @@
         const composer = el('footer', {}, [input, controls]);
 
         root.replaceChildren(header, transcript, composer);
-        return { title, where };
+        return { title, where, toolsBox, toolsHint };
     }
 
-    /** @type {{title: HTMLElement, where: HTMLElement} | null} */
+    /** @type {{title: HTMLElement, where: HTMLElement, toolsBox: HTMLInputElement, toolsHint: HTMLElement} | null} */
     let fixed = null;
 
     function render() {
@@ -270,6 +306,12 @@
         fixed.title.textContent = conversation.model;
         fixed.where.textContent = conversation.destination;
         fixed.where.className = conversation.local ? 'where' : 'where leaves';
+        fixed.toolsBox.checked = conversation.tools;
+        fixed.toolsHint.textContent = conversation.toolsHint;
+        if (conversation.draft && input && input.value === '') {
+            input.value = conversation.draft;
+            input.setSelectionRange(input.value.length, input.value.length);
+        }
 
         if (transcript) {
             if (conversation.turns.length === 0) {

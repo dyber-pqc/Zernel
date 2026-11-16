@@ -14,11 +14,25 @@ Open a conversation to:
 - set the temperature and the longest reply
 - read each reply as it is written, with its length and speed when the server reports them
 - continue the same conversation with another model, to compare them
+- let it look at your runs, saved models and data files, and ask it why a
+  run diverged or which settings did best
+
+### Asking about your runs
+
+With **Let the model look at your runs, saved models and data files**
+on, the model asks zernel through tools that only read. Each thing it
+looked up is listed above its reply, with what it was given, so that you
+can check the reply against it. **Ask a Model About This Run**, on a run,
+starts such a conversation with a question about that run written for you.
+
+The model has to take tools; most recent ones do. A small model on a
+processor reads the numbers right more often than it explains them.
 
 ### Where your messages go
 
 Every conversation says so at the top. A server on this machine keeps
-everything on it. To use a server somewhere else, add its address with
+everything on it. For a server somewhere else the switch for your runs
+starts off: what the tools give would be sent there too. To use a server somewhere else, add its address with
 **Add a Model Server**. Its key, if it needs one, is kept with the secrets
 of the editor and is sent only to that address.
 

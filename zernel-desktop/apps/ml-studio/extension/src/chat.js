@@ -26,15 +26,20 @@
  * @property {boolean} local true when it is this machine
  * @property {boolean} encrypted true when the connection is HTTPS
  *
- * @typedef {{role: 'system' | 'user' | 'assistant', content: string}} Message
+ * @typedef {Object} Message
+ * @property {'system' | 'user' | 'assistant' | 'tool'} role
+ * @property {string} content
+ * @property {{id: string, type: 'function', function: {name: string, arguments: string}}[]} [tool_calls] tools an assistant message asked for
+ * @property {string} [tool_call_id] the call a tool message answers
  *
  * @typedef {Object} Reply
  * @property {string} text
+ * @property {{id: string, name: string, arguments: string}[]} [toolCalls] tools the model asked for, in order
  * @property {number | null} promptTokens as the server counted them, if it said
  * @property {number | null} replyTokens
  * @property {number | null} firstMs time until the first piece of the reply
  * @property {number} totalMs
- * @property {string | null} finish why the server stopped: "stop", "length" and so on
+ * @property {string | null} finish why the server stopped: "stop", "length", "tool_calls" and so on
  */
 
 /** Where model servers usually listen on the machine they run on. */
@@ -48,7 +53,10 @@ const USUAL_PLACES = Object.freeze([
 /** What went wrong, in words fit to show. */
 class ChatError extends Error {
     /**
-     * @param {'address' | 'unreachable' | 'refused' | 'answer' | 'stopped'} kind
+     * `tools` is a refusal of the tools that came with a request: the model
+     * or the server does not take them, and the request can go again
+     * without.
+     * @param {'address' | 'unreachable' | 'refused' | 'answer' | 'stopped' | 'tools'} kind
      * @param {string} message
      */
     constructor(kind, message) {
@@ -140,6 +148,22 @@ function refusal(status, body) {
                 ? 'The server is refusing requests for now'
                 : 'The server refused';
     return new ChatError('refused', said ? `${what} (${status}): ${said}` : `${what} (${status}).`);
+}
+
+/**
+ * A refusal, or, for a request that carried tools and was refused because
+ * of them, a refusal of the tools. Ollama says "does not support tools",
+ * vLLM speaks of tool choice and its parser, llama.cpp of tools.
+ * @param {number} status
+ * @param {string} body
+ * @param {boolean} withTools
+ */
+function refusalOf(status, body, withTools) {
+    const error = refusal(status, body);
+    if (withTools && (status === 400 || status === 422 || status === 500) && /\btool/i.test(body)) {
+        return new ChatError('tools', error.message);
+    }
+    return error;
 }
 
 /**
@@ -245,6 +269,7 @@ class EventStream {
  * @param {string} [request.key]
  * @param {number | null} [request.temperature]
  * @param {number | null} [request.maxTokens]
+ * @param {unknown[]} [request.tools] tools the model may ask for, as the API takes them
  * @param {AbortSignal} [request.signal] to stop the reply
  * @param {(piece: string) => void} [request.onText] called with each piece of the reply
  * @returns {Promise<Reply>}
@@ -258,6 +283,10 @@ async function send(request) {
     }
     if (typeof request.maxTokens === 'number') {
         body.max_tokens = request.maxTokens;
+    }
+    const withTools = Array.isArray(request.tools) && request.tools.length > 0;
+    if (withTools) {
+        body.tools = request.tools;
     }
 
     const started = Date.now();
@@ -278,7 +307,7 @@ async function send(request) {
         if (response.status === 400 || response.status === 422) {
             const said = await response.text();
             if (!/stream_options|include_usage|unknown|unrecognized|extra|not permitted|unexpected/i.test(said)) {
-                throw refusal(response.status, said);
+                throw refusalOf(response.status, said, withTools);
             }
             response = await post(body);
         }
@@ -286,11 +315,44 @@ async function send(request) {
         throw unreachable(error, at);
     }
     if (!response.ok) {
-        throw refusal(response.status, await response.text().catch(() => ''));
+        throw refusalOf(response.status, await response.text().catch(() => ''), withTools);
     }
 
     /** @type {Reply} */
-    const reply = { text: '', promptTokens: null, replyTokens: null, firstMs: null, totalMs: 0, finish: null };
+    const reply = { text: '', toolCalls: [], promptTokens: null, replyTokens: null, firstMs: null, totalMs: 0, finish: null };
+    // Tool calls arrive in pieces when the reply streams: a call is named
+    // in one piece and its arguments follow in others, matched by index.
+    /** @type {Map<number, {id: string, name: string, arguments: string}>} */
+    const calls = new Map();
+    /**
+     * @param {any} piece
+     * @param {number} ordinal its place in the list it came in
+     * @param {boolean} whole true when it is a complete call, not a piece
+     */
+    const addCall = (piece, ordinal, whole) => {
+        if (!piece || typeof piece !== 'object') {
+            return;
+        }
+        const fn = piece.function && typeof piece.function === 'object' ? piece.function : {};
+        let index = Number.isInteger(piece.index) ? piece.index : whole ? ordinal : null;
+        if (index === null) {
+            // A server that numbers nothing: a name starts a new call.
+            index = typeof fn.name === 'string' && fn.name !== '' ? calls.size : Math.max(0, calls.size - 1);
+        }
+        const call = calls.get(index) ?? { id: '', name: '', arguments: '' };
+        if (typeof piece.id === 'string' && piece.id !== '') {
+            call.id = piece.id;
+        }
+        if (typeof fn.name === 'string' && fn.name !== '') {
+            call.name = whole ? fn.name : call.name + (call.name === fn.name ? '' : fn.name);
+        }
+        if (typeof fn.arguments === 'string') {
+            call.arguments = whole ? fn.arguments : call.arguments + fn.arguments;
+        } else if (fn.arguments && typeof fn.arguments === 'object') {
+            call.arguments = JSON.stringify(fn.arguments);
+        }
+        calls.set(index, call);
+    };
     const add = (/** @type {unknown} */ piece) => {
         if (typeof piece !== 'string' || piece === '') {
             return;
@@ -313,6 +375,13 @@ async function send(request) {
         const choice = Array.isArray(json.choices) ? json.choices[0] : null;
         if (choice) {
             add(choice.delta?.content ?? choice.message?.content);
+            const pieces = choice.delta?.tool_calls;
+            const whole = choice.message?.tool_calls;
+            if (Array.isArray(pieces)) {
+                pieces.forEach((piece, i) => addCall(piece, i, false));
+            } else if (Array.isArray(whole)) {
+                whole.forEach((call, i) => addCall(call, i, true));
+            }
             if (typeof choice.finish_reason === 'string') {
                 reply.finish = choice.finish_reason;
             }
@@ -365,6 +434,10 @@ async function send(request) {
             throw new ChatError('unreachable', `The connection to ${at.host} was lost before the reply was complete.`);
         }
     }
+    reply.toolCalls = [...calls.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([, call]) => call)
+        .filter((call) => call.name !== '');
     reply.totalMs = Date.now() - started;
     return reply;
 }

@@ -411,6 +411,15 @@ test('a reply is read into paragraphs, code, headings, lists and quotes', () => 
     ]);
 });
 
+test('a numbered list broken by blank lines keeps its numbers', () => {
+    const text = ['1. **Loss**: it grew', '', '2. **Accuracy**: it stayed 0', '', '3. Last'].join(String.fromCharCode(10));
+    const blocks = markdown.parse(text);
+    assert.deepEqual(
+        blocks.map((block) => (block.type === 'list' ? block.start ?? 1 : block.type)),
+        [1, 2, 3],
+    );
+});
+
 test('code that is still being written is shown as code already', () => {
     const blocks = markdown.parse('Here:\n```js\nconst a = 1;\n');
     assert.deepEqual(blocks[1], { type: 'code', lang: 'js', text: 'const a = 1;\n', open: true });
@@ -442,4 +451,88 @@ test('arithmetic and names are not taken for emphasis', () => {
 test('an empty reply has no blocks', () => {
     assert.deepEqual(markdown.parse(''), []);
     assert.deepEqual(markdown.parse('\n\n'), []);
+});
+
+// ------------------------------------------------------------- tools
+
+test('tools go with the request, and calls streamed in pieces are put together', async () => {
+    /** @type {any} */
+    let asked = null;
+    const server = await serve((request, body, response) => {
+        asked = JSON.parse(body);
+        stream(response, [
+            { choices: [{ delta: { role: 'assistant', content: '' } }] },
+            { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_a', type: 'function', function: { name: 'get_run', arguments: '' } }] } }] },
+            { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{"run_id": ' } }] } }] },
+            { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"ab12cd34"}' } }] } }] },
+            { choices: [{ delta: { tool_calls: [{ index: 1, id: 'call_b', function: { name: 'list_runs', arguments: '{}' } }] } }] },
+            { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+            '[DONE]',
+        ]);
+    });
+    try {
+        const tools = [{ type: 'function', function: { name: 'get_run', description: 'd', parameters: { type: 'object' } } }];
+        const reply = await chat.send({ endpoint: { name: 't', url: server.url }, model: 'm', messages: [{ role: 'user', content: 'hi' }], tools });
+        assert.deepEqual(asked.tools, tools);
+        assert.equal(reply.finish, 'tool_calls');
+        assert.deepEqual(reply.toolCalls, [
+            { id: 'call_a', name: 'get_run', arguments: '{"run_id": "ab12cd34"}' },
+            { id: 'call_b', name: 'list_runs', arguments: '{}' },
+        ]);
+        // Without tools nothing about them is sent.
+        await chat.send({ endpoint: { name: 't', url: server.url }, model: 'm', messages: [{ role: 'user', content: 'hi' }], tools: [] });
+        assert.equal(asked.tools, undefined);
+    } finally {
+        await server.close();
+    }
+});
+
+test('calls in a reply that comes in one piece are read, arguments as text or as an object', async () => {
+    const server = await serve((request, body, response) => {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(
+            JSON.stringify({
+                choices: [
+                    {
+                        message: {
+                            role: 'assistant',
+                            content: null,
+                            tool_calls: [
+                                { id: 'x', type: 'function', function: { name: 'get_run', arguments: '{"run_id":"r"}' } },
+                                { type: 'function', function: { name: 'list_models', arguments: {} } },
+                            ],
+                        },
+                        finish_reason: 'tool_calls',
+                    },
+                ],
+            }),
+        );
+    });
+    try {
+        const reply = await chat.send({ endpoint: { name: 't', url: server.url }, model: 'm', messages: [], tools: [{ type: 'function' }] });
+        assert.deepEqual(reply.toolCalls, [
+            { id: 'x', name: 'get_run', arguments: '{"run_id":"r"}' },
+            { id: '', name: 'list_models', arguments: '{}' },
+        ]);
+    } finally {
+        await server.close();
+    }
+});
+
+test('a model that takes no tools is told apart from other refusals', async () => {
+    const server = await serve((request, body, response) => {
+        response.writeHead(400, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ error: { message: 'registry.ollama.ai/library/smollm2:135m does not support tools' } }));
+    });
+    try {
+        const endpoint = { name: 't', url: server.url };
+        await assert.rejects(
+            chat.send({ endpoint, model: 'm', messages: [], tools: [{ type: 'function' }] }),
+            (/** @type {any} */ error) => error.kind === 'tools' && /does not support tools/.test(error.message),
+        );
+        // The same answer to a request without tools is a plain refusal.
+        await assert.rejects(chat.send({ endpoint, model: 'm', messages: [] }), (/** @type {any} */ error) => error.kind === 'refused');
+    } finally {
+        await server.close();
+    }
 });

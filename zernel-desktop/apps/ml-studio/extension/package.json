@@ -313,6 +313,12 @@
         "icon": "$(comment-discussion)"
       },
       {
+        "command": "zernel.chat.askAboutRun",
+        "title": "Ask a Model About This Run",
+        "category": "Zernel",
+        "icon": "$(comment-discussion)"
+      },
+      {
         "command": "zernel.chat.addServer",
         "title": "Add a Model Server",
         "category": "Zernel",
@@ -469,6 +475,11 @@
           "command": "zernel.compareRuns",
           "when": "view == zernel.runs && viewItem =~ /^run/",
           "group": "1_open@3"
+        },
+        {
+          "command": "zernel.chat.askAboutRun",
+          "when": "view == zernel.runs && viewItem =~ /^run/",
+          "group": "1_ask@1"
         },
         {
           "command": "zernel.runs.note",
@@ -788,7 +799,7 @@
           {
             "id": "zernel.start.chat",
             "title": "Talk to a model you serve",
-            "description": "Model servers lists every server that answers on this machine, with its models. Open a conversation with one to try what you trained, with your own instructions and settings.\n[Talk to a model](command:zernel.chat.open)",
+            "description": "Model servers lists every server that answers on this machine, with its models. Open a conversation with one to try what you trained, with your own instructions and settings, or to ask it about your runs.\n[Talk to a model](command:zernel.chat.open)",
             "media": {
               "markdown": "media/walkthrough/chat.md"
             },

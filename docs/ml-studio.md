@@ -234,11 +234,52 @@ is sent only there, and is not written to the settings.
 
 Conversations are kept in their tab. Closing the tab ends them.
 
+## Asking a model about your runs
+
+A conversation can let the model look at what zernel recorded: the runs,
+how each metric went, their logs, the saved models and the data files of
+the open folder. The model asks `zernel mcp`, zernel's tool server, whose
+tools only read ([cli.md](cli.md#zernel-mcp)). Ask it why a run diverged,
+which run did best and with what settings, or whether the labels of a
+data file are balanced.
+
+- **Let the model look at your runs, saved models and data files**, at
+  the top of a conversation, is on for a server on this machine and off
+  for one somewhere else. For a server somewhere else, what the tools
+  give (settings, results, lines of logs, rows of data) is sent there
+  with the messages, and the page says so beside the switch. Changing to
+  a model somewhere else turns it off.
+- Everything the model looked up is listed above its reply, each with
+  what it was given. Open a line to read it and check the reply against
+  it.
+- **Ask a Model About This Run**, on a run in the Runs list and on the
+  page of a run, opens a conversation with a model of a server that
+  answers (those on this machine first) and writes a question about that
+  run in the box. It is sent when you send it.
+- Data files are read in the open folders only. With no folder open,
+  none is read.
+- A model needs to take tools. Most recent ones served by Ollama, vLLM
+  and llama.cpp do, when the server is set up for it. One that does not
+  answers without looking anything up, and its reply says so.
+- What the model makes of what it was given is its own: check its reply
+  against the lines above it. Tried with Qwen 2.5 served by Ollama on a
+  processor, without a GPU. The 7B model looked up what it needed and
+  answered from it: why a run diverged, which run had the lowest loss and
+  with what learning rate, whether labels were balanced, which settings
+  differed. The 1.5B model often made up run ids, wrote a tool call as
+  text instead of making it, or read balanced labels into 77.5% of one
+  class. One request took the 7B model about 10 to 70 seconds there.
+- A model asks a tool at most 8 times in one reply and goes 6 rounds at
+  most, then has to answer with what it has.
+
 ## What it does not do
 
-- It is not an AI coding assistant. **Add an AI Assistant** offers to
+- It is not an AI coding assistant. Its conversations can look at runs,
+  models and data files through zernel's tools, which only read, but
+  they do not read or write your code. **Add an AI Assistant** offers to
   install one (Continue) from the extension registry. That one is a
-  separate project and needs a model you point it at.
+  separate project and needs a model you point it at. Whether it can use
+  `zernel mcp` was not tried.
 - The grid of rows does not order or filter them, and does not show
   more than 100 rows at a time.
 - Parquet files are read, not written: `zernel data split` and `shard`

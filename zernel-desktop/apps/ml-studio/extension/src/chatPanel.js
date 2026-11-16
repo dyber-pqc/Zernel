@@ -4,6 +4,7 @@
 
 const vscode = require('vscode');
 const crypto = require('node:crypto');
+const assistant = require('./assistant');
 const chat = require('./chat');
 const markdown = require('./markdown');
 
@@ -16,6 +17,7 @@ const markdown = require('./markdown');
  * @property {string} note how the reply went: length, speed
  * @property {string} problem what went wrong, when something did
  * @property {boolean} pending still being written
+ * @property {import('./assistant').Step[]} steps the tools the model used for this reply
  *
  * @typedef {Object} Conversation
  * @property {vscode.WebviewPanel} panel
@@ -24,6 +26,8 @@ const markdown = require('./markdown');
  * @property {string} system
  * @property {number | null} temperature
  * @property {number | null} maxTokens
+ * @property {boolean} tools the model may look at runs, models and data files
+ * @property {string} draft put in the box to write in, once
  * @property {Turn[]} turns
  * @property {AbortController | null} writing
  * @property {boolean} ready
@@ -32,6 +36,8 @@ const markdown = require('./markdown');
 const VIEW_TYPE = 'zernel.chat';
 /** A reply that is arriving is shown again at most this often, in ms. */
 const SHOW_EVERY = 80;
+/** Characters of what a tool gave that the page shows. The model gets all of it. */
+const STEP_SHOWN = 8000;
 
 /** Conversations with models, each in a tab of its own. */
 class ChatPanels {
@@ -40,22 +46,28 @@ class ChatPanels {
      * @param {(endpoint: Endpoint) => Promise<string | undefined>} keyFor
      * @param {() => Promise<{endpoint: Endpoint, models: string[]}[]>} servers
      * @param {vscode.LogOutputChannel} output
+     * @param {import('./toolServer').ToolServer} toolServer zernel's tools, which only read
      */
-    constructor(context, keyFor, servers, output) {
+    constructor(context, keyFor, servers, output, toolServer) {
         this.context = context;
         this.keyFor = keyFor;
         this.servers = servers;
         this.output = output;
+        this.toolServer = toolServer;
         /** @type {Set<Conversation>} */
         this.open = new Set();
     }
 
     /**
-     * Opens a new conversation with a model.
+     * Opens a new conversation with a model. The model may look at runs,
+     * models and data files when it runs on this machine; one somewhere
+     * else may only when the user says so on the page, since what the
+     * tools give then leaves the machine.
      * @param {Endpoint} endpoint
      * @param {string} model
+     * @param {{draft?: string}} [options]
      */
-    start(endpoint, model) {
+    start(endpoint, model, options = {}) {
         const panel = vscode.window.createWebviewPanel(
             VIEW_TYPE,
             model,
@@ -76,6 +88,8 @@ class ChatPanels {
             system: '',
             temperature: null,
             maxTokens: null,
+            tools: chat.place(endpoint.url).local,
+            draft: options.draft ?? '',
             turns: [],
             writing: null,
             ready: false,
@@ -117,6 +131,10 @@ class ChatPanels {
                 conversation.temperature = within(message.temperature, 0, 2);
                 conversation.maxTokens = within(message.maxTokens, 1, 1_000_000, true);
                 break;
+            case 'tools':
+                conversation.tools = message.on === true;
+                this.show(conversation);
+                break;
             case 'changeModel':
                 void this.changeModel(conversation);
                 break;
@@ -143,34 +161,61 @@ class ChatPanels {
         if (said === '' || conversation.writing) {
             return;
         }
-        conversation.turns.push({ role: 'user', text: said, note: '', problem: '', pending: false });
+        conversation.turns.push({ role: 'user', text: said, note: '', problem: '', pending: false, steps: [] });
         /** @type {Turn} */
-        const reply = { role: 'assistant', text: '', note: '', problem: '', pending: true };
+        const reply = { role: 'assistant', text: '', note: '', problem: '', pending: true, steps: [] };
         conversation.turns.push(reply);
         const stop = new AbortController();
         conversation.writing = stop;
         this.show(conversation);
 
-        /** @type {import('./chat').Message[]} */
-        const messages = [];
-        if (conversation.system.trim() !== '') {
-            messages.push({ role: 'system', content: conversation.system.trim() });
-        }
-        for (const turn of conversation.turns) {
-            // A reply that failed or is not written yet is not part of what
-            // the model is told was said.
-            if (turn !== reply && turn.problem === '' && turn.text !== '') {
-                messages.push({ role: turn.role, content: turn.text });
+        // zernel's tools, when the model may use them. Without them the
+        // conversation goes on as before.
+        /** @type {import('./assistant').ModelTool[]} */
+        let tools = [];
+        if (conversation.tools) {
+            try {
+                tools = assistant.toolsForModel(await this.toolServer.list());
+            } catch (error) {
+                const why = error instanceof Error ? error.message : String(error);
+                this.output.warn(`zernel's tools could not be started: ${why}`);
+                reply.steps.push({ name: '', label: "zernel's tools could not be started", result: why, failed: true, pending: false });
             }
         }
 
+        /** @param {boolean} guided @returns {import('./chat').Message[]} */
+        const conversationSoFar = (guided) => {
+            /** @type {import('./chat').Message[]} */
+            const messages = [];
+            const system = [guided ? assistant.GUIDE : '', conversation.system.trim()].filter((part) => part !== '');
+            if (system.length > 0) {
+                messages.push({ role: 'system', content: system.join('\n\n') });
+            }
+            for (const turn of conversation.turns) {
+                // A reply that failed or is not written yet is not part of
+                // what the model is told was said. What tools gave in
+                // earlier replies is not sent again: the model can look
+                // again, and a small model has little room.
+                if (turn !== reply && turn.problem === '' && turn.text !== '') {
+                    messages.push({ role: turn.role, content: turn.text });
+                }
+            }
+            return messages;
+        };
+
         let shownAt = 0;
-        try {
-            const result = await chat.send({
+        const key = await this.keyFor(conversation.endpoint);
+        /** @type {(messages: any[], offered: any[] | undefined) => Promise<import('./chat').Reply>} */
+        const send = (messages, offered) => {
+            // Each round is a reply of its own: what is shown is the one
+            // being written.
+            reply.text = '';
+            return chat.send({
                 endpoint: conversation.endpoint,
                 model: conversation.model,
-                key: await this.keyFor(conversation.endpoint),
+                key,
                 messages,
+                tools: offered,
                 temperature: conversation.temperature,
                 maxTokens: conversation.maxTokens,
                 signal: stop.signal,
@@ -182,8 +227,36 @@ class ChatPanels {
                     }
                 },
             });
+        };
+        const talk = (/** @type {import('./assistant').ModelTool[]} */ offered) =>
+            assistant.converse({
+                send,
+                call: (name, args) => this.toolServer.call(name, args, stop.signal),
+                messages: conversationSoFar(offered.length > 0),
+                tools: offered,
+                steps: reply.steps,
+                onStep: () => this.showTurn(conversation, reply),
+                stopped: () => stop.signal.aborted,
+            });
+
+        try {
+            let refused = '';
+            let outcome;
+            try {
+                outcome = await talk(tools);
+            } catch (error) {
+                if (!(error instanceof chat.ChatError && error.kind === 'tools' && tools.length > 0)) {
+                    throw error;
+                }
+                // The model or its server takes no tools: it answers
+                // without looking anything up, and says so.
+                refused = 'answered without zernel\'s tools: this model or its server does not take tools';
+                this.output.info(`${conversation.model} took no tools: ${error.message}`);
+                outcome = await talk([]);
+            }
+            const result = outcome.reply;
             reply.text = result.text;
-            reply.note = chat.summary(result);
+            reply.note = [refused, chat.summary(result)].filter((part) => part !== '').join(' · ');
             if (result.text === '' && result.finish !== 'stopped') {
                 reply.problem = 'The model answered with nothing.';
             }
@@ -225,6 +298,11 @@ class ChatPanels {
         if (picked) {
             conversation.endpoint = picked.endpoint;
             conversation.model = picked.model;
+            // Looking was allowed for where messages went before, not for
+            // a server somewhere else.
+            if (!chat.place(picked.endpoint.url).local) {
+                conversation.tools = false;
+            }
             this.show(conversation);
         }
     }
@@ -235,18 +313,26 @@ class ChatPanels {
             return;
         }
         conversation.panel.title = conversation.model;
+        const at = chat.place(conversation.endpoint.url);
         void conversation.panel.webview.postMessage({
             type: 'conversation',
             model: conversation.model,
             server: conversation.endpoint.name,
             destination: chat.destination(conversation.endpoint),
-            local: chat.place(conversation.endpoint.url).local,
+            local: at.local,
             system: conversation.system,
             temperature: conversation.temperature,
             maxTokens: conversation.maxTokens,
+            tools: conversation.tools,
+            toolsHint: at.local
+                ? "It asks zernel's tool server, which only reads, and shows what it looked at. Nothing leaves this machine."
+                : `What the tools give, such as settings, results, lines of logs and rows of data, is sent to ${at.host} with your messages.`,
+            draft: conversation.draft,
             writing: conversation.writing !== null,
             turns: conversation.turns.map(turnForPage),
         });
+        // The draft goes in the box once, not again on every change.
+        conversation.draft = '';
     }
 
     /**
@@ -304,6 +390,12 @@ function turnForPage(turn) {
         note: turn.note,
         problem: turn.problem,
         pending: turn.pending,
+        steps: turn.steps.map((step) => ({
+            label: step.label,
+            result: step.result.length > STEP_SHOWN ? `${step.result.slice(0, STEP_SHOWN)}\n(The rest is not shown here. The model was given all of it.)` : step.result,
+            failed: step.failed,
+            pending: step.pending,
+        })),
     };
 }
 
