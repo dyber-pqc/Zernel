@@ -7,8 +7,15 @@ default settings.
 
 | Part | What it does |
 |---|---|
-| `themes/zernel-lattice-light.json` | The Zernel Lattice colours: dark blue window chrome, pale blue side panes, white content. Written by `build-theme.js` from the colours in `design/tokens.json` |
+| `themes/zernel-emerald-light.json` | Zernel Emerald, the theme for a light desktop and the one the apps doc gives ML Studio: deep green window chrome, pale green side panes, white content |
+| `themes/zernel-obsidian-dark.json` | Zernel Obsidian, the theme for a dark desktop: near-black content, amber for what is active, a violet tint where something is chosen |
+| `themes/zernel-lattice-light.json` | Zernel Lattice, the desktop's own colours: dark blue window chrome, pale blue side panes, white content |
 | `configurationDefaults` in `package.json` | The arrangement: lists on the right, tool tabs on top of them, the menu in the title bar, the product name in the window title, B612 Mono for code |
+
+All three themes are written by `build-theme.js` from the colours in
+`design/tokens.json`, which also checks that every piece of text in them
+reaches a contrast of 4.5 to 1. The editor follows the desktop: Emerald
+when it is light, Obsidian when it is dark.
 
 The editor draws its first window before it reads its extensions, so on a
 first start these defaults would arrive a moment late. The choices that
@@ -20,9 +27,11 @@ Every default can be changed in Settings. Nothing here copies the artwork,
 icons, colours or names of another product.
 
 ```bash
-node build-theme.js    # writes the theme, and fails if any text is too faint to read
+node build-theme.js    # writes the themes, and fails if any text is too faint to read
 ```
 
-Not done: the icon of the window and the About box still say VSCodium, and
-there is no toolbar under the menu. Both need the editor itself to be
-built under the Zernel name, which an extension cannot do.
+The name and pictures of the editor (window, About box, title bar, empty
+editor) are not set here, since an extension cannot change them: the
+package `zernel-ml-studio` puts them in place (see `../debian`). The
+buttons along the status bar belong to the ML Studio extension
+(`../extension/src/toolbar.js`).

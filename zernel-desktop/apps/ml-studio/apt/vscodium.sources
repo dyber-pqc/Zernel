@@ -1,0 +1,10 @@
+# VSCodium's own apt repository, so that the editor under Zernel ML Studio
+# is updated as VSCodium publishes it. Added by the zernel-ml-studio package.
+# The key is VSCodium's, as vscodium.com gives it, fingerprint
+# 1302 DE60 2318 89FE 1EBA  CADC 5467 8CF7 5A27 8D9C.
+Types: deb
+URIs: https://download.vscodium.com/debs
+Suites: vscodium
+Components: main
+Architectures: amd64 arm64
+Signed-By: /usr/share/keyrings/vscodium-archive-keyring.asc

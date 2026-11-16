@@ -489,6 +489,21 @@ def build():
     write("apps/ml-studio/extension/media/ml-studio.svg",
           svg(g_mlstudio("currentColor", "currentColor", 0.42),
               comment="Zernel ML Studio glyph, one colour, for the side bar of the editor."))
+    # The editor's window and its About box show a picture of their own,
+    # not a theme icon: the app icon again, which the ML Studio package
+    # turns into the PNG the editor reads when it is built.
+    for name, glyph, color, title in APPS:
+        if name == "zernel-ml-studio":
+            write("apps/ml-studio/lib/zernel-ml-studio.svg",
+                  svg(tile_body(glyph("#ffffff", "#ffffff", 0.42), color), tile_defs(color),
+                      comment="%s app icon, for the window and the About box of the editor." % title))
+    # The faint picture in an empty editor, where VSCodium shows its own:
+    # the same grey and strength as VSCodium's, for each kind of theme.
+    for variant, grey, strength in (("light", "#B2B2B2", "0.1"), ("dark", "#B2B2B2", "0.3"),
+                                    ("hcLight", "#B2B2B2", "1"), ("hcDark", "#3C3C3C", "1")):
+        write("apps/ml-studio/lib/letterpress/letterpress-%s.svg" % variant,
+              svg('<g opacity="%s">%s</g>' % (strength, g_mlstudio(grey, grey, 0.42)),
+                  comment="Zernel ML Studio glyph for an empty editor, %s themes." % variant))
     for name, glyph, title in HARDWARE:
         write("themes/icons/devices/%s.svg" % name,
               svg(glyph(INK, PANE), pane_defs(), comment="%s hardware mark, for dark backgrounds." % title))

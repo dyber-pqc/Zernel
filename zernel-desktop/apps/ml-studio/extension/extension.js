@@ -31,6 +31,7 @@ const chat = require('./src/chat');
 const { ServersView } = require('./src/serversView');
 const { ChatPanels } = require('./src/chatPanel');
 const { ToolServer } = require('./src/toolServer');
+const { Toolbar } = require('./src/toolbar');
 const { shortRun } = require('./src/assistant');
 const { DatasetsView, EXTENSIONS: DATA_EXTENSIONS, PATTERN: DATA_PATTERN, isDataFile } = require('./src/datasetsView');
 const { DatasetPanels, PARQUET_EDITOR, VIEW_TYPE: DATASET_VIEW_TYPE } = require('./src/datasetPanel');
@@ -77,6 +78,7 @@ function activate(context) {
     const runs = new RunsView(settings, output);
     const models = new ModelsView(settings, output);
     const gpus = new GpuView(settings);
+    const toolbar = new Toolbar(vscode, () => vscode.workspace.getConfiguration('zernel').get('toolbar.show', true));
     const panels = new RunPanels(context, settings, output);
     const modelPanels = new ModelPanels(context, settings, models, output);
     const runsTable = new RunsTablePanel(context, settings, output, {
@@ -1547,6 +1549,7 @@ function activate(context) {
         vscode.commands.registerCommand('zernel.chat.open', openChat),
         vscode.commands.registerCommand('zernel.chat.askAboutRun', askAboutRun),
         toolServer,
+        toolbar,
         vscode.commands.registerCommand('zernel.chat.addServer', addServer),
         vscode.commands.registerCommand('zernel.chat.removeServer', removeServer),
         vscode.commands.registerCommand('zernel.chat.setKey', setKey),
@@ -1650,6 +1653,9 @@ function activate(context) {
             }
             if (event.affectsConfiguration('zernel.cliPath')) {
                 toolServer.stop();
+            }
+            if (event.affectsConfiguration('zernel.toolbar.show')) {
+                toolbar.update();
             }
         }),
         // Pages that were open when the editor was closed come back.

@@ -1,16 +1,19 @@
 #!/bin/sh
 # After the files of this package are in place, and again whenever fonts or
-# the editor change: build the editor's font cache, so that its first start
-# does not read every font on the machine (lib/warm-font-cache).
+# the editor change: give the editor its name (lib/name-editor) and build
+# its font cache, so that its first start does not read every font on the
+# machine (lib/warm-font-cache).
 set -e
 
 case "$1" in
     configure)
+        /usr/lib/zernel-ml-studio/name-editor || true
         # Not now: other packages of this installation may still bring
         # fonts. Asking through a trigger runs it once, at the end.
         dpkg-trigger --no-await zernel-ml-studio-fonts || true
         ;;
     triggered)
+        /usr/lib/zernel-ml-studio/name-editor || true
         /usr/lib/zernel-ml-studio/warm-font-cache || true
         ;;
 esac

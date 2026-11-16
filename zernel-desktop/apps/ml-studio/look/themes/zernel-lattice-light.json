@@ -146,6 +146,8 @@
         "statusBarItem.remoteBackground": "#0b3554",
         "statusBarItem.remoteForeground": "#eaf6ff",
         "statusBarItem.prominentBackground": "#155f99",
+        "statusBarItem.prominentForeground": "#ffffff",
+        "statusBarItem.prominentHoverBackground": "#1a74b8",
         "button.background": "#1a74b8",
         "button.foreground": "#ffffff",
         "button.hoverBackground": "#155f99",

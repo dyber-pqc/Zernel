@@ -294,9 +294,12 @@ data file are balanced.
   terminal). ML Studio has no page for keys yet.
 - Timings of CUDA calls and of data loading are not shown: nothing in
   Zernel measures them (see [ml-audit.md](ml-audit.md)).
-- The window icon and the About box of the editor say VSCodium. The
-  editor itself is VSCodium, not changed.
-- There is no toolbar under the menu. The editor has no place for one.
+- The editor is VSCodium under the name Zernel ML Studio. Its window, the
+  start of its title bar, its About box and an empty editor show the
+  Zernel name and pictures, but its folder of settings
+  (`~/.config/VSCodium`) and its command (`codium`) keep VSCodium's names.
+- There is no toolbar under the menu: the editor has no place for one. The
+  buttons are along the status bar instead (see [Look](#look)).
 
 ## How it is put together
 
@@ -319,13 +322,21 @@ On the image the pieces are three packages:
 | Package | Holds |
 |---|---|
 | `codium` | VSCodium, as its project publishes it |
-| `zernel-ml-studio` | The two Zernel extensions, the launcher, the settings a new user starts with, and the helper that builds the editor's font cache |
+| `zernel-ml-studio` | The two Zernel extensions, the launcher, the name and pictures of the editor, the settings a new user starts with, the helper that builds the editor's font cache, and the package source of VSCodium |
 | `zernel-editor-addons` | The Python and Jupyter extensions, unpacked and not changed, with their licence files |
 
 `zernel-ml-studio` puts its launcher in the place of VSCodium's with
 `dpkg-divert`, so there is one entry in the launcher and the desktop still
-matches the windows of the editor to it. Removing the package gives the
-VSCodium launcher back.
+matches the windows of the editor to it. It does the same with the
+pictures VSCodium shows in its window and About box (`code.png`), in an
+empty editor (the four `letterpress` pictures, kept in two places) and at
+the start of its title bar (`code-icon.svg`, also in two places): ten
+files, all drawn by `zernel-desktop/brand/build_marks.py`. The name is in
+the editor's `product.json`, which belongs to `codium`; the helper
+`/usr/lib/zernel-ml-studio/name-editor` writes "Zernel ML Studio" into it
+when the package is installed and again, through a dpkg trigger, every
+time `codium` is updated. Removing the package gives VSCodium its
+launcher, its pictures and its name back.
 
 ### The first start
 
@@ -356,12 +367,10 @@ settings a new user starts with, `/etc/skel/.config/VSCodium/User/settings.json`
 
 Before it has read any theme, the editor fills its window with a plain
 colour, dark unless told otherwise. Those settings tell it to follow the
-desktop (`window.autoDetectColorScheme`), which is light, so the empty
-window is light as well and the Zernel colours follow without a dark
-moment in between. There is one Zernel theme so far, a light one, and it
-is named as the choice for a dark desktop too. On a desktop switched to
-dark colours the empty window is therefore dark for a moment before the
-light theme appears.
+desktop (`window.autoDetectColorScheme`), so the empty window is light on
+a light desktop and dark on a dark one, and the Zernel theme that follows
+(Emerald or Obsidian) has the same lightness, with no flash of the other
+in between.
 
 One step remains on the very first start of a user. The editor knows the
 colours of a theme only once it has read its extensions, and remembers
@@ -390,19 +399,37 @@ starts take about five seconds.
 The editor and the add-ons are named by version and SHA-256 in
 `fetch-editor.sh`, and a download that does not match is refused. Moving
 to a newer release means changing both there, after reading its licence.
-The image has no package source for VSCodium, so the editor is updated by
-a new image, or by hand. Extensions can be updated from the Extensions
-view, which uses the Open VSX registry.
+After that, the editor is updated like the rest of the system: the image
+carries VSCodium's own package source (`/etc/apt/sources.list.d/vscodium.sources`,
+with its signing key), and the Zernel packages come from the Zernel
+repository. Both are described in [upgrade.md](upgrade.md). An update of
+VSCodium keeps the Zernel name and pictures, as described above. The
+other extensions can be updated from the Extensions view, which uses the
+Open VSX registry.
 
 Microsoft's extension marketplace, Pylance and Remote-SSH are not used:
 their terms allow them only in Microsoft's own builds.
 
 ## Look
 
-The colours are the Lattice Glass desktop's, from `design/tokens.json`,
-written into a theme by `look/build-theme.js`, which fails if any text is
-too faint to read (4.5 to 1). The arrangement is that of a classic
-development environment: lists on the right, tool tabs above them, the
-menu in the title bar, terminal and output along the bottom. Each of these
-is a default and can be changed in Settings. The other themes of the
-editor, dark ones among them, are still there under Preferences.
+The editor follows the desktop: on a light desktop it uses Zernel
+Emerald (deep green window chrome, pale green side panes, white content),
+on a dark one Zernel Obsidian (near-black content, amber for what is
+active). Changing the desktop's colours changes the editor's at once,
+without a restart. A third theme, Zernel Lattice, has the blue of the
+Lattice Glass desktop, and can be picked under Preferences, Color Theme,
+like the editor's own themes, which are all still there.
+
+All three are written from the colours in `design/tokens.json` by
+`look/build-theme.js`, which fails if any text in them is too faint to
+read (4.5 to 1).
+
+Along the status bar, next to the count of problems, are buttons for what
+ML Studio is used for most: **Run** (the open Python file, as an
+experiment), **Runs** (the Runs Table), **Datasets**, **Talk to a Model**
+and **ML Tools**. The setting `zernel.toolbar.show` hides them.
+
+The arrangement is that of a classic development environment: lists on
+the right, tool tabs above them, the menu in the title bar, terminal and
+output along the bottom. Each of these is a default and can be changed in
+Settings.

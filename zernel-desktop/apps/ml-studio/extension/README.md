@@ -18,6 +18,7 @@ the folder is the extension. The editor loads `extension.js`.
 | `src/page.js`, `src/datasetPage.js` | Work out what the page of a run and of a dataset say |
 | `src/format.js`, `src/compare.js`, `src/args.js` | Wording, comparison, argument splitting |
 | `src/*View.js`, `src/*Panel.js` | The lists and the pages, as the editor sees them |
+| `src/toolbar.js` | The buttons along the status bar (Run, Runs, Datasets, Talk to a Model, ML Tools) |
 | `media/` | The pages (web views) for a run, a dataset and a conversation, the chart arithmetic, the styles, the icon |
 | `test/` | Tests of everything that does not need an editor, among them the chat protocol against a stand-in server |
 

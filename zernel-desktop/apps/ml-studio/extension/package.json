@@ -663,6 +663,12 @@
           "scope": "machine",
           "markdownDescription": "The port of `zerneld` on this machine, which reports GPU memory."
         },
+        "zernel.toolbar.show": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "Show the ML Studio buttons along the status bar: Run, Runs, Datasets, Talk to a Model and ML Tools."
+        },
         "zernel.runs.openOnStart": {
           "type": "boolean",
           "default": true,

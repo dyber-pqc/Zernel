@@ -1,7 +1,7 @@
 {
   "name": "zernel-editor-look",
   "displayName": "Zernel look for the editor",
-  "description": "The Zernel Lattice colours and the Zernel arrangement of the editor: lists on the right, tool tabs on top, the menu in the title bar.",
+  "description": "The Zernel colours for the editor, Emerald for a light desktop and Obsidian for a dark one, with Lattice beside them, and the Zernel arrangement: lists on the right, tool tabs on top, the menu in the title bar.",
   "version": "0.1.0",
   "publisher": "dyber",
   "license": "SEE LICENSE IN LICENSE.txt",
@@ -21,14 +21,24 @@
   "contributes": {
     "themes": [
       {
+        "label": "Zernel Emerald",
+        "uiTheme": "vs",
+        "path": "./themes/zernel-emerald-light.json"
+      },
+      {
+        "label": "Zernel Obsidian",
+        "uiTheme": "vs-dark",
+        "path": "./themes/zernel-obsidian-dark.json"
+      },
+      {
         "label": "Zernel Lattice",
         "uiTheme": "vs",
         "path": "./themes/zernel-lattice-light.json"
       }
     ],
     "configurationDefaults": {
-      "workbench.colorTheme": "Zernel Lattice",
-      "workbench.preferredLightColorTheme": "Zernel Lattice",
+      "workbench.colorTheme": "Zernel Emerald",
+      "workbench.preferredLightColorTheme": "Zernel Emerald",
       "workbench.sideBar.location": "right",
       "workbench.activityBar.location": "top",
       "window.titleBarStyle": "custom",
@@ -47,7 +57,7 @@
       "workbench.secondarySideBar.defaultVisibility": "hidden",
       "chat.disableAIFeatures": true,
       "window.autoDetectColorScheme": true,
-      "workbench.preferredDarkColorTheme": "Zernel Lattice"
+      "workbench.preferredDarkColorTheme": "Zernel Obsidian"
     }
   }
 }

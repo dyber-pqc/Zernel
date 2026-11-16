@@ -32,30 +32,46 @@ test('the settings a new user starts with repeat the defaults of the look, and d
     }
 });
 
-test('the theme the defaults choose is the theme the look brings', () => {
-    const [entry] = look.contributes.themes;
-    assert.equal(look.contributes.configurationDefaults['workbench.colorTheme'], entry.label);
-    const file = path.join(root, 'look', entry.path);
-    const onDisk = JSON.parse(fs.readFileSync(file, 'utf8'));
-    assert.equal(onDisk.name, entry.label);
-    assert.equal(onDisk.type, entry.uiTheme === 'vs' ? 'light' : 'dark');
+test('the themes the defaults choose are themes the look brings, light for light and dark for dark', () => {
+    const defaults = look.contributes.configurationDefaults;
+    /** @type {Map<string, {label: string, uiTheme: string, path: string}>} */
+    const brought = new Map(look.contributes.themes.map((/** @type {any} */ entry) => [entry.label, entry]));
+    assert.equal(look.contributes.themes[0].label, defaults['workbench.colorTheme']);
+    assert.equal(brought.get(defaults['workbench.preferredLightColorTheme'])?.uiTheme, 'vs');
+    assert.equal(brought.get(defaults['workbench.preferredDarkColorTheme'])?.uiTheme, 'vs-dark');
+    for (const entry of brought.values()) {
+        const onDisk = JSON.parse(fs.readFileSync(path.join(root, 'look', entry.path), 'utf8'));
+        assert.equal(onDisk.name, entry.label);
+        assert.equal(onDisk.type, entry.uiTheme === 'vs' ? 'light' : 'dark');
+    }
 });
 
-test('the theme file is what build-theme.js writes: nobody edited it by hand, or forgot to run it', () => {
-    const onDisk = JSON.parse(fs.readFileSync(path.join(root, 'look', 'themes', 'zernel-lattice-light.json'), 'utf8'));
-    assert.deepEqual(onDisk.colors, theme.colors);
-    assert.deepEqual(onDisk.tokenColors, theme.tokenColors);
+test('each theme file is what build-theme.js writes: nobody edited one by hand, or forgot to run it', () => {
+    assert.deepEqual(
+        theme.THEMES.map((/** @type {any} */ t) => t.name).sort(),
+        look.contributes.themes.map((/** @type {any} */ entry) => entry.label).sort(),
+    );
+    for (const built of theme.THEMES) {
+        const onDisk = JSON.parse(fs.readFileSync(path.join(root, 'look', 'themes', built.file), 'utf8'));
+        assert.deepEqual(onDisk.colors, built.colors, built.name);
+        assert.deepEqual(onDisk.tokenColors, built.tokenColors, built.name);
+    }
 });
 
-test('every piece of text in the theme can be read', () => {
-    for (const [name, foreground, background] of theme.TEXT) {
-        const ratio = theme.contrast(foreground, background);
-        assert.ok(ratio >= 4.5, `${name}: ${foreground} on ${background} is ${ratio.toFixed(2)} to 1`);
+test('every piece of text in every theme can be read', () => {
+    for (const built of theme.THEMES) {
+        for (const [name, foreground, background] of built.TEXT) {
+            const ratio = theme.contrast(foreground, background);
+            assert.ok(ratio >= 4.5, `${built.name}, ${name}: ${foreground} on ${background} is ${ratio.toFixed(2)} to 1`);
+        }
     }
 });
 
 test('the look names nothing of another product', () => {
-    const text = JSON.stringify(look) + fs.readFileSync(path.join(root, 'look', 'themes', 'zernel-lattice-light.json'), 'utf8');
+    let text = JSON.stringify(look);
+    for (const built of theme.THEMES) {
+        text += fs.readFileSync(path.join(root, 'look', 'themes', built.file), 'utf8');
+    }
     for (const word of ['Aero', 'Vista', 'Windows', 'Segoe', 'Visual Studio']) {
         assert.equal(text.includes(word), false, word);
     }

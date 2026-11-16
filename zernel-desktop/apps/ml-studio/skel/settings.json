@@ -7,13 +7,13 @@
     // start shows the stock dark arrangement for a moment, the welcome page
     // of VSCodium, and an empty pane beside the code. Change anything here,
     // or in Settings.
-    "workbench.colorTheme": "Zernel Lattice",
-    // Following the desktop makes the window light from its very first frame,
-    // before the theme itself has been read. There is one Zernel theme so far,
-    // so it is the choice for a dark desktop as well.
+    "workbench.colorTheme": "Zernel Emerald",
+    // Following the desktop makes the window light or dark from its very
+    // first frame, before the theme itself has been read: Emerald on a light
+    // desktop, Obsidian on a dark one.
     "window.autoDetectColorScheme": true,
-    "workbench.preferredLightColorTheme": "Zernel Lattice",
-    "workbench.preferredDarkColorTheme": "Zernel Lattice",
+    "workbench.preferredLightColorTheme": "Zernel Emerald",
+    "workbench.preferredDarkColorTheme": "Zernel Obsidian",
     "workbench.sideBar.location": "right",
     "workbench.activityBar.location": "top",
     "workbench.secondarySideBar.defaultVisibility": "hidden",

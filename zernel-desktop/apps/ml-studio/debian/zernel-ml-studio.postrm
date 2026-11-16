@@ -1,13 +1,35 @@
 #!/bin/sh
-# After the files of this package are gone: give VSCodium its launcher back.
+# After the files of this package are gone: give VSCodium back its
+# launcher, its pictures and its name.
 set -e
 
 LAUNCHER=/usr/share/applications/com.visualstudio.CodeOSS.desktop
+ICON=/usr/share/codium/resources/app/resources/linux/code.png
+LETTERPRESS=""
+for dir in /usr/share/codium/resources/app/out/media /usr/share/codium/resources/app/out/vs/workbench/browser/parts/editor/media; do
+    for variant in light dark hcLight hcDark; do
+        LETTERPRESS="$LETTERPRESS $dir/letterpress-$variant.svg"
+    done
+done
+# The small picture at the start of the title bar, also in two places.
+TITLE_ICONS="/usr/share/codium/resources/app/out/media/code-icon.svg /usr/share/codium/resources/app/out/vs/workbench/browser/media/code-icon.svg"
+PRODUCT=/usr/share/codium/resources/app/product.json
 
 case "$1" in
     remove | purge | abort-install)
-        dpkg-divert --package zernel-ml-studio --remove --rename \
-            --divert "$LAUNCHER.vscodium" "$LAUNCHER"
+        for file in "$LAUNCHER" "$ICON" $LETTERPRESS $TITLE_ICONS; do
+            dpkg-divert --package zernel-ml-studio --remove --rename --divert "$file.vscodium" "$file"
+        done
+        # The script that names the editor is gone with this package: put
+        # VSCodium's name back the same way.
+        if [ -f "$PRODUCT" ]; then
+            if sed -E 's/("nameLong"[[:space:]]*:[[:space:]]*)"[^"]*"/\1"VSCodium"/' "$PRODUCT" > "$PRODUCT.zernel-new"; then
+                chmod 0644 "$PRODUCT.zernel-new"
+                mv "$PRODUCT.zernel-new" "$PRODUCT"
+            else
+                rm -f "$PRODUCT.zernel-new"
+            fi
+        fi
         ;;
 esac
 
