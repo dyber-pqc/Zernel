@@ -175,7 +175,7 @@ impl ShowReport {
 }
 
 /// The last lines of a file, without reading the whole of a long one.
-fn tail(path: &Path) -> Vec<String> {
+pub(crate) fn tail(path: &Path) -> Vec<String> {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut file) = std::fs::File::open(path) else {
         return Vec::new();

@@ -557,6 +557,13 @@ same day so that an editor could be built on it (Zernel ML Studio,
   still broken then; the next list covers them. Parquet files are read
   since 2026-11-16, and `data rows` gives the rows a page at a time
   (docs/cli.md).
+- **Metrics in powers of ten and NaN are read** since 2026-11-16. Before,
+  a loss printed as `1.5e-05` was kept as 1.5, the dicts the Trainer of
+  Hugging Face prints were not read, and a loss printed as `nan` was not
+  read at all, so a run that diverged kept its last finite loss in its
+  record and looked as if it had ended well. The history now names a
+  reading that was not a number, and the record keeps no stale value
+  for it (docs/cli.md, `zernel run`).
 
 Checked by the unit tests and by integration tests that run, fail,
 interrupt and kill real scripts.

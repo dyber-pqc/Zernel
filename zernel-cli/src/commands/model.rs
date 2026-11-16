@@ -121,6 +121,17 @@ fn registry_file() -> PathBuf {
     registry_dir().join("registry.json")
 }
 
+/// True when a registry was ever written. Unlike `registry_dir`, this
+/// makes no folder.
+fn registry_exists() -> bool {
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".zernel")
+        .join("models")
+        .join("registry.json")
+        .is_file()
+}
+
 fn load_registry() -> Vec<ModelEntry> {
     let path = registry_file();
     if path.exists() {
@@ -241,8 +252,95 @@ fn saved(model: &str) -> Result<(ModelEntry, PathBuf)> {
     Ok((entry, registry_dir().join(name).join(tag)))
 }
 
+/// Checks the signature of a saved model, as `zernel model verify` does.
+/// `public` is a public key file to check against instead of the key store.
+fn check(model: &str, public: Option<&Path>) -> Result<model_origin::Report> {
+    let (entry, folder) = saved(model)?;
+    let label = format!("{}:{}", entry.name, entry.tag);
+    let runs = ExperimentStore::open(&tracker::experiments_db_path()).ok();
+    model_origin::check_model(
+        &label,
+        &folder,
+        entry.origin.as_ref(),
+        &super::pqc::store(),
+        public,
+        |id| {
+            tracker::is_experiment_id(id)
+                && runs
+                    .as_ref()
+                    .is_some_and(|store| matches!(store.get(id), Ok(Some(_))))
+        },
+    )
+}
+
+/// The saved models in words, for `zernel mcp`. Nothing is checked: a
+/// signature is named here, and `check_in_words` checks it.
+pub(crate) fn list_in_words() -> String {
+    // Asked without the folder being made: this only reads.
+    let registry = if registry_exists() {
+        load_registry()
+    } else {
+        Vec::new()
+    };
+    if registry.is_empty() {
+        return "No models are saved on this machine. `zernel model save <path>` saves one, and Save a Model in ML Studio does the same.".into();
+    }
+    let known = model_origin::known_keys(&super::pqc::store());
+    let mut out = format!(
+        "{} saved model{}, as the registry on this machine lists them. Signatures are named, not checked: check_model checks one.\n",
+        registry.len(),
+        if registry.len() == 1 { "" } else { "s" }
+    );
+    for entry in &registry {
+        let folder = registry_dir().join(&entry.name).join(&entry.tag);
+        let signed = match model_origin::signature_note(&folder, &known) {
+            Some(note) => format!(
+                "signature names {} ({})",
+                note.key_name
+                    .map(|name| format!("the key '{name}'"))
+                    .unwrap_or_else(|| "a key that is not in the key store".into()),
+                note.algorithm
+            ),
+            None => "not signed".into(),
+        };
+        let run = entry
+            .origin
+            .as_ref()
+            .and_then(|origin| origin.run.as_ref())
+            .map(|run| format!(", from run {} \"{}\"", run.id, run.name))
+            .unwrap_or_else(|| ", no run on record".into());
+        out.push_str(&format!(
+            "- {}:{} (version {}), saved {}, {}{run}, {}\n",
+            entry.name,
+            entry.tag,
+            entry.version,
+            entry.saved_at.get(..19).unwrap_or(&entry.saved_at),
+            format_size(entry.size_bytes),
+            signed,
+        ));
+    }
+    out
+}
+
+/// What checking a saved model finds, in words, for `zernel mcp`.
+pub(crate) fn check_in_words(model: &str) -> Result<String> {
+    if !registry_exists() {
+        bail!("no models are saved on this machine, so there is no {model} to check");
+    }
+    let report = check(model, None)?;
+    Ok(report_lines(&report).join("\n"))
+}
+
 /// What `zernel model verify` prints.
 fn print_report(report: &model_origin::Report) {
+    for line in report_lines(report) {
+        println!("{line}");
+    }
+}
+
+/// The finding of a check, line by line.
+fn report_lines(report: &model_origin::Report) -> Vec<String> {
+    let mut lines = Vec::new();
     let verdict = match report.state {
         "valid" => "VALID",
         "changed" => "CHANGED",
@@ -251,13 +349,13 @@ fn print_report(report: &model_origin::Report) {
         "unsigned" => "NOT SIGNED",
         _ => "NOT CHECKED",
     };
-    println!("{verdict}: {}", report.model);
-    println!("  {}", report.message);
+    lines.push(format!("{verdict}: {}", report.model));
+    lines.push(format!("  {}", report.message));
     for problem in report.problems.iter().take(20) {
-        println!("    {problem}");
+        lines.push(format!("    {problem}"));
     }
     if report.problems.len() > 20 {
-        println!("    and {} more", report.problems.len() - 20);
+        lines.push(format!("    and {} more", report.problems.len() - 20));
     }
     if let Some(signature) = &report.signature {
         let who = match &signature.key_name {
@@ -265,38 +363,46 @@ fn print_report(report: &model_origin::Report) {
             Some(name) => format!("key '{name}'"),
             None => "a key that is not in your key store".to_string(),
         };
-        println!(
+        lines.push(format!(
             "  Signed by: {who} ({}, id {})",
             signature.algorithm,
             keys::short(&signature.key_id)
-        );
+        ));
         if let Some(signed_at) = &signature.signed_at {
-            println!("  Signed at: {signed_at} (as stated by the signer)");
+            lines.push(format!(
+                "  Signed at: {signed_at} (as stated by the signer)"
+            ));
         }
         if let Some(files) = signature.files {
-            println!("  Files:     {files}");
+            lines.push(format!("  Files:     {files}"));
         }
     }
-    println!("  Folder:    {}", report.path);
+    lines.push(format!("  Folder:    {}", report.path));
     match &report.origin {
         Some(origin) => {
             if report.origin_signed {
-                println!("  Origin, as stated by the signer:");
+                lines.push("  Origin, as stated by the signer:".into());
             } else {
-                println!("  Origin, as noted on this machine when it was saved (not signed):");
+                lines.push(
+                    "  Origin, as noted on this machine when it was saved (not signed):".into(),
+                );
             }
             for line in model_origin::origin_lines(origin, report.run_known_here) {
-                println!("    {line}");
+                lines.push(format!("    {line}"));
             }
         }
         None if report.origin_signed => {
-            println!("  Origin: the signature states none. It covers the files only.");
+            lines.push("  Origin: the signature states none. It covers the files only.".into());
         }
         None => {}
     }
     if report.state == "unsigned" {
-        println!("  Sign it with: zernel model sign {}", report.model);
+        lines.push(format!(
+            "  Sign it with: zernel model sign {}",
+            report.model
+        ));
     }
+    lines
 }
 
 pub async fn run(cmd: ModelCommands) -> Result<()> {
@@ -571,22 +677,7 @@ pub async fn run(cmd: ModelCommands) -> Result<()> {
             public,
             json,
         } => {
-            let (entry, folder) = saved(&model)?;
-            let label = format!("{}:{}", entry.name, entry.tag);
-            let runs = ExperimentStore::open(&tracker::experiments_db_path()).ok();
-            let report = model_origin::check_model(
-                &label,
-                &folder,
-                entry.origin.as_ref(),
-                &super::pqc::store(),
-                public.as_deref(),
-                |id| {
-                    tracker::is_experiment_id(id)
-                        && runs
-                            .as_ref()
-                            .is_some_and(|store| matches!(store.get(id), Ok(Some(_))))
-                },
-            )?;
+            let report = check(&model, public.as_deref())?;
             if json {
                 println!("{}", serde_json::to_string(&report)?);
             } else {

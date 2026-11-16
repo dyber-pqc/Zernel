@@ -139,12 +139,12 @@ pub async fn run(cmd: ExpCommands) -> Result<()> {
                 let loss = exp
                     .metrics
                     .get("loss")
-                    .map(|v| format!("{v:.4}"))
+                    .map(|v| metric_text(*v, 4))
                     .unwrap_or_else(|| "-".into());
                 let acc = exp
                     .metrics
                     .get("accuracy")
-                    .map(|v| format!("{v:.4}"))
+                    .map(|v| metric_text(*v, 4))
                     .unwrap_or_else(|| "-".into());
                 let duration = exp
                     .duration_secs
@@ -226,7 +226,7 @@ pub async fn run(cmd: ExpCommands) -> Result<()> {
                 let mut sorted: Vec<_> = exp.metrics.iter().collect();
                 sorted.sort_by_key(|(k, _)| (*k).clone());
                 for (k, v) in sorted {
-                    println!("    {k}: {v:.6}");
+                    println!("    {k}: {}", metric_text(*v, 6));
                 }
             }
 
@@ -309,7 +309,19 @@ pub async fn run(cmd: ExpCommands) -> Result<()> {
     Ok(())
 }
 
-fn format_duration(secs: f64) -> String {
+/// A metric with `places` decimals, or in powers of ten where that would
+/// be a long row of digits or of zeros: a loss that grew to 1.1e194 is
+/// shown so, not as 195 digits.
+pub(crate) fn metric_text(value: f64, places: usize) -> String {
+    let size = value.abs();
+    if value.is_finite() && value != 0.0 && !(1e-4..1e9).contains(&size) {
+        format!("{value:.3e}")
+    } else {
+        format!("{value:.places$}")
+    }
+}
+
+pub(crate) fn format_duration(secs: f64) -> String {
     if secs < 60.0 {
         format!("{secs:.1}s")
     } else if secs < 3600.0 {
@@ -330,6 +342,16 @@ fn format_duration(secs: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_metric_far_from_one_is_shown_in_powers_of_ten() {
+        assert_eq!(metric_text(0.25, 4), "0.2500");
+        assert_eq!(metric_text(1.1118e194, 4), "1.112e194");
+        assert_eq!(metric_text(1.5e-5, 6), "1.500e-5");
+        assert_eq!(metric_text(0.0, 4), "0.0000");
+        assert_eq!(metric_text(f64::NAN, 4), "NaN");
+        assert_eq!(metric_text(123_456.0, 4), "123456.0000");
+    }
 
     #[test]
     fn durations_do_not_round_up_into_the_next_unit() {

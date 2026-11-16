@@ -128,6 +128,21 @@ seconds, 200 files listed), and the list says when a bound was reached.
 - `epoch: 5` or `step: 4821`
 - `perplexity: 12.3` or `ppl: 12.3`
 - `eval_loss: 1.1`
+- The same names in a printed dict, as the Trainer of Hugging Face
+  prints them: `{'loss': 0.69, 'learning_rate': 4.5e-05, 'epoch': 0.25}`
+
+A value is read as Python prints numbers: `0.5`, `-0.5`, `1.5e-05`, and
+also `nan` and `inf`. Before 2026-11-16 a value in powers of ten was read
+only up to its `e` (a loss of `1.5e-05` as 1.5; the learning rate was
+read whole), a value in a printed dict was not read, and `nan` was not
+read at all.
+
+**A metric that stops being a number.** A reading of NaN or infinity
+cannot be kept as a number in JSON. The history keeps it by name, so
+that it says when the loss stopped being one (see `not_numbers` under
+JSON output). In the record of the run, a metric whose last reading was
+not a number has no value at all: its last number would say that the run
+ended well. `zernel run` prints it as `NaN` at the end.
 
 ### `zernel watch`
 
@@ -370,8 +385,9 @@ it changing, so a reader should ignore the ones it does not know.
 ```
 
 `state` is `running`, `done`, `failed`, `interrupted` or `queued`.
-`metrics` holds the latest value of each metric. Values that are not
-numbers JSON can hold (NaN, infinity) are left out.
+`metrics` holds the latest value of each metric. A metric whose latest
+reading was NaN or infinite is left out: the history says when it
+stopped being a number.
 
 Each run also has `note` (or `null`), `tags` (a list, empty for none)
 and `usage`: what the run used of the machine, or `null` for a run that
@@ -401,7 +417,7 @@ that could not be read is `null`.
 |---|---|
 | `log_path` | The file holding what the script printed, or `null` |
 | `series_total` | The number of readings in the history of the run |
-| `series` | The history, thinned to `--points`: `{"t": 12.4, "values": {"loss": 1.93, "step": 40.0}}`, where `t` is seconds since the run started |
+| `series` | The history, thinned to `--points`: `{"t": 12.4, "values": {"loss": 1.93, "step": 40.0}}`, where `t` is seconds since the run started. A reading that was NaN or infinite is named in `not_numbers` instead: `{"t": 40.2, "values": {"step": 120.0}, "not_numbers": ["loss"]}`. Without one, `not_numbers` is left out |
 | `cwd` | The folder the run was started in, or `null` for a run from before it was noted |
 | `script_sha256` | SHA-256 of the script as it was when the run started, or `null` |
 | `outputs` | The files the run wrote: `{"truncated": false, "files": [{"path": "models/starter.pt", "size_bytes": 5632, "written_at": "2026-11-12T05:21:26Z", "checkpoint": true}]}`. `path` is from `cwd`. `null` for a run that is still going or from before lists were made |
@@ -454,6 +470,58 @@ covers) and `run_known_here` (whether the run the origin names is among
 the runs recorded on this machine, or `null` when it names none). The
 exit code is 1 for every state but `valid`, and the JSON is printed all
 the same.
+
+### `zernel mcp`
+
+A tool server for assistants: it lets a language model look at what
+zernel recorded on this machine, and change nothing. It speaks the Model
+Context Protocol (MCP) on standard input and output, the way most
+assistants start a tool server: they run a command and talk to it.
+
+```bash
+zernel mcp                               # Data files in the folder it is started in
+zernel mcp --root ~/projects/a --root ~/data
+zernel mcp --no-data                     # Runs and models only
+```
+
+The tools:
+
+| Tool | What it gives |
+|---|---|
+| `list_runs` | The runs, newest first: id, name, state, when, how long, settings and last results, with a metric whose last reading was not a number named so. Takes `limit`, `tag`, `state`, and `order_by` (a result or a setting, lowest first, or highest first with `highest_first`; runs without it come last) |
+| `get_run` | One run: script and its SHA-256, git commit, settings, last results, what stands out (a failed or interrupted run, a metric that stopped being a number, a loss that grew instead of falling, an accuracy that stayed 0), how each metric went (first, last, lowest and highest with when, a dozen readings across the run, and when it stopped being a number), what it used of the machine, the files it wrote, note and tags, and the last 25 lines of its log |
+| `get_metric_history` | The readings of one metric of a run, thinned to `points` (50, at most 200) |
+| `compare_runs` | 2 to 8 runs: the settings that differ, the ones they share, and their last results side by side |
+| `list_models` | The saved models with the run each came from and the key its signature names, unchecked |
+| `check_model` | What `zernel model verify` finds for a model |
+| `list_datasets` | The `.csv`, `.tsv`, `.jsonl`, `.ndjson` and `.parquet` files in the folders it was given |
+| `summarise_dataset` | What `zernel data profile` says of a data file, and the share of each value in columns with 20 values or fewer |
+| `get_dataset_rows` | Rows of a data file, at most 50 at a time |
+
+A run is named by its id, or by the last part of it (`3a2a42a2`) when only
+one run has that. Every answer is text written for a model, at most 12,000
+characters, and says so where it was cut. A tool that cannot do what it was
+asked answers in words with what to do instead, marked as an error, so that
+the model can try again.
+
+What it does not do:
+
+- Nothing is changed, run, signed or deleted. Every tool says so to the
+  client (`readOnlyHint`). A model that is told something false, by a
+  line of a log or a row of data it reads, can be misled, but it cannot act
+  on it through these tools.
+- Data files are read only inside the folders given with `--root`, or
+  the folder it is started in. A path out of them, by `..` or otherwise,
+  is refused. Runs and saved models are those of the user it runs as.
+- No resources and no prompts, only tools. It asks the client for nothing.
+
+It answers versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05 of
+the protocol. It was tried with ML Studio's own chat, with the official
+MCP Python SDK (version 2.3.0), and by hand. Other assistants were not
+tried: one that starts a tool server by command takes `zernel` as the
+command and `mcp` (with `--root <folder>` if wanted) as its arguments.
+Standard output carries the protocol only; zernel's own messages go to
+standard error.
 
 ### `zernel model deploy <name:tag>`
 

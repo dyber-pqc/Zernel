@@ -5,6 +5,7 @@
 mod commands;
 mod datasets;
 mod experiments;
+mod mcp;
 mod pqc;
 mod python;
 mod telemetry;
@@ -30,6 +31,7 @@ use clap::{Parser, Subcommand};
   zernel serve start ./model     Start inference server
   zernel exp list                List all experiments
   zernel model save ./ckpt       Save a model checkpoint
+  zernel mcp                     Tool server that lets an assistant read your runs
   zernel job submit train.py     Submit distributed training
   zernel doctor                  Diagnose environment
   zernel query \"SELECT ...\"      Query with ZQL")]
@@ -157,6 +159,17 @@ enum Commands {
     Query { query: String },
     /// Install ML tools for this user: PyTorch, Ollama and others (see --list)
     Install(commands::install::InstallArgs),
+    /// A tool server (MCP) on standard input and output: lets an assistant
+    /// read your runs, saved models and data files, and change nothing
+    Mcp {
+        /// A folder whose data files may be read. Give it more than once
+        /// for more folders. Without it: the folder this is started in
+        #[arg(long = "root", value_name = "FOLDER")]
+        roots: Vec<std::path::PathBuf>,
+        /// Read data files nowhere: the data tools say there is no folder
+        #[arg(long, conflicts_with = "roots")]
+        no_data: bool,
+    },
 }
 
 /// Lets a closed pipe end the program, as it ends other command line
@@ -187,8 +200,11 @@ fn main() -> Result<()> {
 }
 
 async fn run() -> Result<()> {
+    // Logging goes to standard error: standard output is for what a command
+    // prints, which other programs read (--json, and `zernel mcp`).
     tracing_subscriber::fmt()
         .with_env_filter(std::env::var("ZERNEL_LOG").unwrap_or_else(|_| "zernel=warn".into()))
+        .with_writer(std::io::stderr)
         .init();
 
     let cli = Cli::parse();
@@ -237,5 +253,6 @@ async fn run() -> Result<()> {
             Ok(())
         }
         Commands::Install(args) => commands::install::run(args),
+        Commands::Mcp { roots, no_data } => mcp::run(roots, no_data),
     }
 }

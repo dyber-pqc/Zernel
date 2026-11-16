@@ -305,7 +305,7 @@ pub(crate) mod testing {
                 (
                     i as i64,
                     (i % 7 != 3).then(|| i as f64 / 2.0),
-                    (i % 5 != 4).then(|| if i % 2 == 0 { "cat" } else { "dog" }),
+                    (i % 5 != 4).then_some(if i % 2 == 0 { "cat" } else { "dog" }),
                     (i % 11 != 0).then_some(i % 3 == 0),
                 )
             })

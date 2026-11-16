@@ -1163,3 +1163,129 @@ fn a_reader_that_stops_reading_ends_zernel_without_a_panic() {
     assert!(!stderr.contains("panicked"), "{stderr}");
     assert!(!stderr.contains("Broken pipe"), "{stderr}");
 }
+
+// --- The tool server, as an assistant uses it -------------------------------
+
+/// Sends `messages` to `zernel mcp` one per line, closes its input, and
+/// gives what it answered, one message per line.
+fn mcp_session(
+    home: &std::path::Path,
+    args: &[&str],
+    messages: &[serde_json::Value],
+) -> Vec<serde_json::Value> {
+    use std::io::Write;
+    let mut child = Command::new(zernel_bin())
+        .arg("mcp")
+        .args(args)
+        .current_dir(home)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("ZERNEL_LOG", "zernel=warn")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("failed to start zernel mcp");
+    {
+        let input = child.stdin.as_mut().unwrap();
+        for message in messages {
+            writeln!(input, "{message}").unwrap();
+        }
+    }
+    drop(child.stdin.take());
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("not JSON ({e}): {line}")))
+        .collect()
+}
+
+#[test]
+fn an_assistant_learns_from_the_tool_server_when_a_loss_stopped_being_a_number() {
+    if !python_is_here() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        tmp.path().join("train.py"),
+        "for i in range(1, 7):\n    loss = 0.5 * i if i < 5 else float('nan')\n    print(f\"step {i} loss: {loss} lr: 1e-05\")\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(tmp.path().join("data")).unwrap();
+    std::fs::write(tmp.path().join("data").join("a.csv"), "x,y\n1,2\n").unwrap();
+    let run = zernel_at(tmp.path(), &["run", "train.py", "--lr", "1e-05"]);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+
+    // The record keeps no loss that is not one, and no stale one either.
+    let list = json_of(&zernel_at(tmp.path(), &["exp", "list", "--json"]));
+    let id = list["runs"][0]["id"].as_str().unwrap().to_string();
+    assert!(list["runs"][0]["metrics"].get("loss").is_none(), "{list}");
+    assert_eq!(list["runs"][0]["metrics"]["learning_rate"], 1e-05);
+    let show = json_of(&zernel_at(tmp.path(), &["exp", "show", &id, "--json"]));
+    assert_eq!(
+        show["series"][4]["not_numbers"],
+        serde_json::json!(["loss"])
+    );
+
+    let call = |n: u64, name: &str, arguments: serde_json::Value| serde_json::json!({"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": {"name": name, "arguments": arguments}});
+    let replies = mcp_session(
+        tmp.path(),
+        &[],
+        &[
+            serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}}),
+            serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+            call(3, "get_run", serde_json::json!({"run_id": id})),
+            call(4, "list_datasets", serde_json::json!({})),
+        ],
+    );
+    assert_eq!(replies.len(), 4, "{replies:?}");
+    assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 9);
+    let run_text = replies[2]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        run_text.contains("loss has none, as its last reading was not a number"),
+        "{run_text}"
+    );
+    assert!(
+        run_text.contains("Not a number (NaN or infinite) in 2 readings"),
+        "{run_text}"
+    );
+    assert!(
+        run_text.contains("| step 6 loss: nan lr: 1e-05"),
+        "{run_text}"
+    );
+    let data = replies[3]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(data.contains("data/a.csv (8 bytes)"), "{data}");
+
+    // With no folder for data, none is read; and nothing it did wrote a
+    // model registry.
+    let replies = mcp_session(
+        tmp.path(),
+        &["--no-data"],
+        &[
+            call(
+                1,
+                "summarise_dataset",
+                serde_json::json!({"path": "data/a.csv"}),
+            ),
+            call(2, "list_models", serde_json::json!({})),
+        ],
+    );
+    assert_eq!(replies[0]["result"]["isError"], true);
+    assert!(replies[0]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("no folder to read data files in"));
+    assert!(!tmp.path().join(".zernel").join("models").exists());
+}

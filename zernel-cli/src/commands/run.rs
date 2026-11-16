@@ -163,7 +163,7 @@ pub async fn run(script: &str, args: &[String]) -> Result<()> {
                 latest.extend(extracted);
                 if recorded.elapsed() >= RECORD_EVERY {
                     if let Some(ref s) = store {
-                        let _ = s.update_metrics(&exp_id, &latest);
+                        let _ = s.update_metrics(&exp_id, &numbers_only(&latest));
                     }
                     recorded = Instant::now();
                 }
@@ -227,7 +227,7 @@ pub async fn run(script: &str, args: &[String]) -> Result<()> {
 
     // The record first: what follows only prints, and printing can fail
     // when the terminal is gone.
-    store.update_metrics(&exp_id, &latest_metrics)?;
+    store.update_metrics(&exp_id, &numbers_only(&latest_metrics))?;
     store.finish(&exp_id, final_status.clone(), duration.as_secs_f64())?;
     process::clear(&run_dir);
 
@@ -259,7 +259,7 @@ pub async fn run(script: &str, args: &[String]) -> Result<()> {
         let mut sorted: Vec<_> = latest_metrics.iter().collect();
         sorted.sort_by_key(|(k, _)| (*k).clone());
         for (k, v) in sorted {
-            say(format_args!("    {k}: {v:.4}"));
+            say(format_args!("    {k}: {}", super::exp::metric_text(*v, 4)));
         }
     }
 
@@ -300,6 +300,19 @@ fn keep(log: &Log, line: &str) {
             let _ = writeln!(file, "{line}");
         }
     }
+}
+
+/// The latest values as the record keeps them. A metric whose last reading
+/// was NaN or infinite has no value there: its last number would say the
+/// run ended well when it did not, and the history (`series`) says when it
+/// stopped being one. JSON cannot hold those values either, and one in the
+/// record would make all of its metrics unreadable.
+fn numbers_only(latest: &HashMap<String, f64>) -> HashMap<String, f64> {
+    latest
+        .iter()
+        .filter(|(_, value)| value.is_finite())
+        .map(|(name, value)| (name.clone(), *value))
+        .collect()
 }
 
 /// Prints a line. A terminal that has gone away must not end the run
@@ -393,5 +406,20 @@ mod tests {
         assert!(next_line(&mut reader).await.unwrap().ends_with(" broken"));
         assert_eq!(next_line(&mut reader).await.unwrap(), "last");
         assert!(next_line(&mut reader).await.is_none());
+    }
+
+    #[test]
+    fn a_metric_that_ended_as_not_a_number_has_no_value_in_the_record() {
+        let latest = HashMap::from([
+            ("loss".to_string(), f64::NAN),
+            ("grad_norm".to_string(), f64::INFINITY),
+            ("step".to_string(), 120.0),
+        ]);
+        let kept = numbers_only(&latest);
+        assert_eq!(kept, HashMap::from([("step".to_string(), 120.0)]));
+        // What the store writes stays readable.
+        let text = serde_json::to_string(&kept).unwrap();
+        let back: HashMap<String, f64> = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, kept);
     }
 }
