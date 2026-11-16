@@ -46,6 +46,25 @@ VERSION="0.1.0"
 DEBIAN_RELEASE="trixie"
 ISO_NAME="zernel-${VERSION}-${PROFILE}-${ARCH}.iso"
 
+# The build, named once: the image says it in /etc/os-release (BUILD_ID),
+# and every Zernel package made here carries it in its version
+# (distro/scripts/build-deb.sh), so that the packages of a newer build are
+# updates of an older one's.
+ZERNEL_BUILD_ID="${ZERNEL_BUILD_ID:-$(date -u +%Y%m%dT%H%M%SZ)}"
+export ZERNEL_BUILD_ID
+
+# Zernel's apt repository (distro/zernel-archive). ZERNEL_APT_SECRETS names
+# a folder with its signing keys and password, kept outside the repository.
+# With it, the image can fetch updates and the build also makes a signed
+# repository of its packages beside the ISO. Without it, the image has the
+# repository but no password for it, and no repository is made.
+APT_SECRETS="${ZERNEL_APT_SECRETS:-}"
+if [ -n "$APT_SECRETS" ] && [ ! -r "$APT_SECRETS/apt-password" ]; then
+    echo "ERROR: ZERNEL_APT_SECRETS is set, but ${APT_SECRETS}/apt-password cannot be read."
+    exit 1
+fi
+APT_REPO_NAME="zernel-${VERSION}-apt-repo-${ZERNEL_BUILD_ID}"
+
 echo "╔═══════════════════════════════════════╗"
 echo "║     Zernel ISO Builder v${VERSION}          ║"
 echo "╚═══════════════════════════════════════╝"
@@ -56,6 +75,8 @@ echo "  Debian base:  ${DEBIAN_RELEASE}"
 echo "  Repository:   ${REPO_ROOT}"
 echo "  Build dir:    ${BUILD_DIR}"
 echo "  Output:       ${SCRIPT_DIR}/${ISO_NAME}"
+echo "  Build:        ${ZERNEL_BUILD_ID}"
+echo "  Apt archive:  $([ -n "$APT_SECRETS" ] && echo "signed, beside the ISO" || echo "none (no ZERNEL_APT_SECRETS)")"
 echo ""
 
 # Check prerequisites
@@ -209,13 +230,30 @@ fi
 echo "[4/8] Building Zernel binaries..."
 (cd "$REPO_ROOT" && cargo build --workspace --release)
 
-mkdir -p config/includes.chroot/usr/local/bin
-cp "$REPO_ROOT/target/release/zernel" config/includes.chroot/usr/local/bin/
-cp "$REPO_ROOT/target/release/zernel-ebpf" config/includes.chroot/usr/local/bin/zerneld
-cp "$REPO_ROOT/target/release/zernel-scheduler" config/includes.chroot/usr/local/bin/
-cp "$REPO_ROOT/target/release/zernel-dashboard" config/includes.chroot/usr/local/bin/ 2>/dev/null || true
-# The post-quantum readiness daemon behind `zernel pqc scan` and the apps.
-cp "$REPO_ROOT/target/release/zernel-pqcd" config/includes.chroot/usr/local/bin/
+# The programs go into packages (distro/programs), so that apt can update
+# them: copied to a scratch place with the programs and their service,
+# D-Bus, polkit and launcher files staged beside the packaging.
+PROGRAMS="$BUILD_DIR/programs-src"
+PROGRAM_DEBS="$BUILD_DIR/programs-debs"
+mkdir -p "$PROGRAMS" "$PROGRAM_DEBS"
+cp -r "$REPO_ROOT/distro/programs/." "$PROGRAMS/"
+mkdir -p "$PROGRAMS/bin" "$PROGRAMS/system"
+for program in zernel zernel-scheduler zernel-dashboard zernel-pqcd zernel-readiness-center; do
+    install -m 0755 "$REPO_ROOT/target/release/$program" "$PROGRAMS/bin/"
+done
+install -m 0755 "$REPO_ROOT/target/release/zernel-ebpf" "$PROGRAMS/bin/zerneld"
+# install, not cp: these are 0644 whatever their mode in the checkout.
+install -m 0644 "$REPO_ROOT/distro/systemd/zerneld.service" \
+    "$REPO_ROOT/distro/systemd/zernel-scheduler.service" \
+    "$REPO_ROOT/distro/systemd/zernel-dashboard.service" \
+    "$REPO_ROOT/zernel-pqcd/system/zernel-pqcd.service" \
+    "$REPO_ROOT/zernel-pqcd/system/org.dyber.zernel.Pqcd.service" \
+    "$REPO_ROOT/zernel-pqcd/system/org.dyber.zernel.Pqcd.conf" \
+    "$REPO_ROOT/zernel-pqcd/system/org.dyber.zernel.pqcd.policy" \
+    "$REPO_ROOT/zernel-desktop/apps/readiness-center/org.dyber.zernel.readiness-center.desktop" \
+    "$PROGRAMS/system/"
+install -m 0644 "$REPO_ROOT/LICENSE-ENTERPRISE" "$PROGRAMS/"
+bash "$REPO_ROOT/distro/scripts/build-deb.sh" "$PROGRAMS" "$PROGRAM_DEBS"
 
 # ML tools are not on the image. `zernel install <tool>` puts them into an
 # environment of the user who asks (zernel-cli/src/commands/install.rs).
@@ -231,6 +269,16 @@ mkdir -p config/packages.chroot
 # the Selawik font, which the boot menu artwork is drawn with.
 bash "$REPO_ROOT/distro/scripts/build-deb.sh" "$REPO_ROOT/distro/zernel-release" config/packages.chroot
 bash "$REPO_ROOT/distro/scripts/build-deb.sh" "$REPO_ROOT/zernel-desktop/fonts/fonts-selawik" config/packages.chroot
+# The programs of step 4, all but the Readiness Center, which needs a desktop.
+for deb in "$PROGRAM_DEBS"/*.deb; do
+    case "$(basename "$deb")" in
+        zernel-readiness-center_*) ;;
+        *) cp "$deb" config/packages.chroot/ ;;
+    esac
+done
+# Zernel's apt repository, with its password when this build has it.
+ZERNEL_APT_PASSWORD_FILE="${APT_SECRETS:+$APT_SECRETS/apt-password}" \
+    bash "$REPO_ROOT/distro/scripts/build-deb.sh" "$REPO_ROOT/distro/zernel-archive" config/packages.chroot
 cp "$REPO_ROOT/distro/iso/hooks/04-zernel-branding.hook.chroot" config/hooks/live/
 chmod +x config/hooks/live/04-zernel-branding.hook.chroot
 
@@ -239,13 +287,10 @@ if [ "$PROFILE" = "desktop" ]; then
     cp "$REPO_ROOT/distro/iso/hooks/03-plasma-setup.hook.chroot" config/hooks/live/
     chmod +x config/hooks/live/03-plasma-setup.hook.chroot
 
-    # The Readiness Center, the console of the readiness daemon, and its
-    # entry in the launcher. Its icon comes with the Zernel icon theme.
-    READINESS_CENTER="$REPO_ROOT/zernel-desktop/apps/readiness-center"
-    install -m 0755 "$REPO_ROOT/target/release/zernel-readiness-center" config/includes.chroot/usr/local/bin/
-    mkdir -p config/includes.chroot/usr/share/applications
-    install -m 0644 "$READINESS_CENTER/org.dyber.zernel.readiness-center.desktop" \
-        config/includes.chroot/usr/share/applications/
+    # The Readiness Center, the console of the readiness daemon, with its
+    # entry in the launcher (step 4). Its icon comes with the Zernel icon
+    # theme.
+    cp "$PROGRAM_DEBS"/zernel-readiness-center_*.deb config/packages.chroot/
 
     # Zernel ML Studio: the VSCodium editor, the two Zernel extensions for
     # it, and Python and notebook support. The editor and the add-ons are
@@ -253,7 +298,7 @@ if [ "$PROFILE" = "desktop" ]; then
     # the versions and checksums named in fetch-editor.sh. The downloads
     # are kept in the cache directory, which outlives a build.
     bash "$REPO_ROOT/distro/scripts/build-deb.sh" "$REPO_ROOT/zernel-desktop/apps/ml-studio" config/packages.chroot \
-        --exclude=./extension/node_modules --exclude=./extension/test
+        --exclude=./extension/node_modules --exclude=./extension/test --exclude=./extension/fixtures
     bash "$REPO_ROOT/distro/scripts/fetch-editor.sh" config/packages.chroot "$BUILD_DIR/cache/zernel-editor"
 
     # The live session signs in without a password, so there is nothing to
@@ -272,6 +317,7 @@ fi
 # `zernel install` is the command that adds ML tools.
 INSTALLER_DIR=config/includes.chroot/opt/zernel/installer
 mkdir -p "$INSTALLER_DIR/packages" "$INSTALLER_DIR/debs"
+mkdir -p config/includes.chroot/usr/local/bin
 cp "$REPO_ROOT/distro/installer/zernel-disk-install.sh" config/includes.chroot/usr/local/bin/zernel-disk-install
 chmod +x config/includes.chroot/usr/local/bin/zernel-disk-install
 cp "$REPO_ROOT"/distro/packages/*.list "$INSTALLER_DIR/packages/"
@@ -301,21 +347,15 @@ mkdir -p config/includes.chroot/etc/zernel
 # ============================================================
 echo "[7/8] Adding systemd services..."
 mkdir -p config/includes.chroot/lib/systemd/system
-for unit in zerneld zernel-scheduler zernel-dashboard ollama; do
-    install -m 0644 "$REPO_ROOT/distro/systemd/$unit.service" config/includes.chroot/lib/systemd/system/
-done
+# The services of zernel's own programs come with their packages (step 4):
+# zerneld and the scheduler start at boot, zernel-pqcd is started over
+# D-Bus when asked, the dashboard only when enabled. Ollama's is not a
+# Zernel program's.
+install -m 0644 "$REPO_ROOT/distro/systemd/ollama.service" config/includes.chroot/lib/systemd/system/
 
-# zernel-pqcd is started over D-Bus on first use, so it is not enabled
-# below: its unit, its name on the system bus, and the polkit actions that
-# say who may read its report and who may apply a fix.
-PQCD_FILES="$REPO_ROOT/zernel-pqcd/system"
-mkdir -p config/includes.chroot/usr/share/dbus-1/system-services
-mkdir -p config/includes.chroot/usr/share/dbus-1/system.d
-mkdir -p config/includes.chroot/usr/share/polkit-1/actions
-install -m 0644 "$PQCD_FILES/zernel-pqcd.service" config/includes.chroot/lib/systemd/system/
-install -m 0644 "$PQCD_FILES/org.dyber.zernel.Pqcd.service" config/includes.chroot/usr/share/dbus-1/system-services/
-install -m 0644 "$PQCD_FILES/org.dyber.zernel.Pqcd.conf" config/includes.chroot/usr/share/dbus-1/system.d/
-install -m 0644 "$PQCD_FILES/org.dyber.zernel.pqcd.policy" config/includes.chroot/usr/share/polkit-1/actions/
+# The build, for the branding hook to write into /etc/os-release.
+mkdir -p config/includes.chroot/etc/zernel
+printf '%s\n' "$ZERNEL_BUILD_ID" > config/includes.chroot/etc/zernel/build-id
 
 # Enable services on boot
 cat > config/hooks/live/02-zernel-services.hook.chroot << 'HOOK'
@@ -323,19 +363,46 @@ cat > config/hooks/live/02-zernel-services.hook.chroot << 'HOOK'
 systemctl enable zerneld.service || true
 systemctl enable zernel-scheduler.service || true
 
+# Zernel's programs come as packages, into /usr/bin, and nothing of them
+# is left in /usr/local/bin, where an older image had them.
+for program in zernel zerneld zernel-scheduler zernel-pqcd; do
+    [ -x "/usr/bin/$program" ] || {
+        echo "ERROR: /usr/bin/$program is not in the image" >&2
+        exit 1
+    }
+    [ ! -e "/usr/local/bin/$program" ] || {
+        echo "ERROR: /usr/local/bin/$program is in the image" >&2
+        exit 1
+    }
+done
 # The readiness daemon is started on demand, not enabled. It must at least
 # start against the image's libraries.
-/usr/local/bin/zernel-pqcd --version > /dev/null || {
+/usr/bin/zernel-pqcd --version > /dev/null || {
     echo "ERROR: zernel-pqcd does not run in the image" >&2
     exit 1
 }
 # The same for its console, on the images that have one.
-if [ -e /usr/local/bin/zernel-readiness-center ]; then
-    /usr/local/bin/zernel-readiness-center --version > /dev/null || {
+if [ -e /usr/bin/zernel-readiness-center ]; then
+    /usr/bin/zernel-readiness-center --version > /dev/null || {
         echo "ERROR: zernel-readiness-center does not run in the image" >&2
         exit 1
     }
 fi
+# Zernel's apt repository is set up, with the keys apt and the ML-DSA check
+# need, and every Zernel package carries the build in its version.
+for file in /etc/apt/sources.list.d/zernel.sources /usr/share/keyrings/zernel-archive-keyring.pgp \
+    /usr/share/zernel-archive/zernel-apt-mldsa.pub.pem /usr/lib/zernel-archive/check-mldsa; do
+    [ -e "$file" ] || {
+        echo "ERROR: $file is not in the image" >&2
+        exit 1
+    }
+done
+BUILD_ID="$(cat /etc/zernel/build-id)"
+dpkg-query -W -f '${Version}\n' zernel-cli | grep -q "+${BUILD_ID}\$" || {
+    echo "ERROR: zernel-cli does not carry the build ${BUILD_ID} in its version" >&2
+    exit 1
+}
+[ -e /etc/apt/auth.conf.d/zernel.conf ] || echo "WARNING: the image has no password for Zernel's repository, so it cannot fetch updates" >&2
 # Zernel ML Studio, on the images that have the editor: every part is where
 # the editor looks for it, its launcher has taken the place of VSCodium's,
 # and the scripts of the Zernel extension are at least well-formed.
@@ -401,4 +468,13 @@ if [ -f "live-image-${ARCH}.hybrid.iso" ]; then
 else
     echo "ERROR: ISO build failed. Check logs above."
     exit 1
+fi
+
+# Zernel's apt repository of this build's packages, signed, beside the ISO:
+# uploaded as it is to publish the build as an update
+# (T:\zernel-os-dyber\apt-site\README.md outside the repository).
+if [ -n "$APT_SECRETS" ]; then
+    echo "Building the apt repository of this build..."
+    bash "$REPO_ROOT/distro/scripts/build-apt-repo.sh" config/packages.chroot \
+        "$SCRIPT_DIR/$APT_REPO_NAME" "$APT_SECRETS" "$REPO_ROOT/target/release/zernel"
 fi

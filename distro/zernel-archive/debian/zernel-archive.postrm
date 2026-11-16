@@ -1,0 +1,12 @@
+#!/bin/sh
+# When the package is purged: drop the index and signature the ML-DSA check
+# kept (/var/lib/zernel-archive).
+set -e
+
+case "$1" in
+    purge)
+        rm -rf /var/lib/zernel-archive
+        ;;
+esac
+
+#DEBHELPER#

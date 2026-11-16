@@ -1,0 +1,2 @@
+bin/zernel-scheduler usr/bin
+system/zernel-scheduler.service usr/lib/systemd/system

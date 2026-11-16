@@ -48,7 +48,7 @@ TARGET_DEB_DIR="/var/cache/zernel-installer"
 # zernel-desktop/build-debs.sh. Every profile gets the first group. The
 # desktop profile gets every package the desktop image carries, which must
 # include the second group.
-ZERNEL_PACKAGES="zernel-release fonts-selawik"
+ZERNEL_PACKAGES="zernel-release fonts-selawik zernel-cli zerneld zernel-scheduler zernel-pqcd zernel-dashboard zernel-archive"
 ZERNEL_DESKTOP_PACKAGES="zernel-desktop-theme zernel-plasma-widgets zernel-desktop-settings"
 
 # Package lists, as used by distro/iso/build-iso.sh.
@@ -324,11 +324,8 @@ PQCD_BUS_FILES="/usr/share/dbus-1/system-services/org.dyber.zernel.Pqcd.service
 /usr/share/dbus-1/system.d/org.dyber.zernel.Pqcd.conf
 /usr/share/polkit-1/actions/org.dyber.zernel.pqcd.policy"
 
-for file in /usr/local/bin/zernel /usr/local/bin/zerneld /usr/local/bin/zernel-scheduler \
-    /usr/local/bin/zernel-pqcd \
-    /etc/sysctl.d/99-zernel.conf /lib/systemd/system/zerneld.service \
-    /lib/systemd/system/zernel-scheduler.service /lib/systemd/system/zernel-pqcd.service \
-    $PQCD_BUS_FILES; do
+for file in /usr/bin/zernel /usr/bin/zerneld /usr/bin/zernel-scheduler /usr/bin/zernel-pqcd \
+    /etc/sysctl.d/99-zernel.conf $PQCD_BUS_FILES; do
     [ -e "$file" ] || die "${file} is missing. Run the installer from the Zernel live image."
 done
 
@@ -674,36 +671,14 @@ in_target apt-get clean
 # Step 6: Zernel components
 # ============================================================
 step "Installing Zernel components..."
-# The parts of the live image that are not packages: binaries, services
-# and kernel tuning.
-for binary in zernel zerneld zernel-scheduler zernel-pqcd; do
-    install -D -m 0755 "/usr/local/bin/$binary" "$MOUNT/usr/local/bin/$binary"
-done
-if [ -e /usr/local/bin/zernel-dashboard ]; then
-    install -D -m 0755 /usr/local/bin/zernel-dashboard "$MOUNT/usr/local/bin/zernel-dashboard"
+# zernel's programs, their services, the readiness daemon's D-Bus and
+# polkit files and Zernel's apt repository came with their packages (step
+# 5). What is left are the parts of the live image that are not packages:
+# Ollama's service and kernel tuning.
+if [ -e /lib/systemd/system/ollama.service ]; then
+    install -D -m 0644 /lib/systemd/system/ollama.service "$MOUNT/lib/systemd/system/ollama.service"
 fi
-
-for unit in zerneld zernel-scheduler zernel-dashboard zernel-pqcd ollama; do
-    if [ -e "/lib/systemd/system/$unit.service" ]; then
-        install -D -m 0644 "/lib/systemd/system/$unit.service" "$MOUNT/lib/systemd/system/$unit.service"
-    fi
-done
 in_target systemctl enable zerneld.service zernel-scheduler.service
-
-# The readiness daemon is started over D-Bus on first use, so it is not
-# enabled, only made reachable.
-for file in $PQCD_BUS_FILES; do
-    install -D -m 0644 "$file" "$MOUNT$file"
-done
-
-# Its console, where the target gets the desktop and this image has it.
-READINESS_ENTRY=/usr/share/applications/org.dyber.zernel.readiness-center.desktop
-if [ "$PROFILE" = "desktop" ] && [ -e /usr/local/bin/zernel-readiness-center ]; then
-    install -D -m 0755 /usr/local/bin/zernel-readiness-center "$MOUNT/usr/local/bin/zernel-readiness-center"
-    if [ -e "$READINESS_ENTRY" ]; then
-        install -D -m 0644 "$READINESS_ENTRY" "$MOUNT$READINESS_ENTRY"
-    fi
-fi
 
 install -D -m 0644 /etc/sysctl.d/99-zernel.conf "$MOUNT/etc/sysctl.d/99-zernel.conf"
 mkdir -p "$MOUNT/etc/zernel"
@@ -818,7 +793,8 @@ if grep -E "^[[:space:]]*(menuentry|submenu) " "$MOUNT/boot/grub/grub.cfg" | gre
 fi
 [ -e "$MOUNT/boot/efi/EFI/BOOT/BOOTX64.EFI" ] || fail "the UEFI boot loader is missing"
 [ -e "$MOUNT/boot/grub/i386-pc/core.img" ] || fail "the BIOS boot loader is missing"
-[ -x "$MOUNT/usr/local/bin/zernel" ] || fail "the zernel command is missing"
+[ -x "$MOUNT/usr/bin/zernel" ] || fail "the zernel command is missing"
+[ -e "$MOUNT/etc/apt/sources.list.d/zernel.sources" ] || fail "Zernel's apt repository is not set up"
 in_target id "$USERNAME" > /dev/null 2>&1 || fail "user ${USERNAME} was not created"
 
 if [ "$PROFILE" = "desktop" ]; then

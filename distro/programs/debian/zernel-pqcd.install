@@ -1,0 +1,6 @@
+bin/zernel-pqcd usr/bin
+system/zernel-pqcd.service usr/lib/systemd/system
+system/org.dyber.zernel.Pqcd.service usr/share/dbus-1/system-services
+system/org.dyber.zernel.Pqcd.conf usr/share/dbus-1/system.d
+system/org.dyber.zernel.pqcd.policy usr/share/polkit-1/actions
+LICENSE-ENTERPRISE usr/share/doc/zernel-pqcd

@@ -13,7 +13,7 @@ Documentation=https://github.com/dyber-pqc/Zernel
 [Service]
 Type=dbus
 BusName=org.dyber.zernel.Pqcd
-ExecStart=/usr/local/bin/zernel-pqcd
+ExecStart=/usr/bin/zernel-pqcd
 StateDirectory=zernel-pqcd
 StateDirectoryMode=0700
 UMask=0077

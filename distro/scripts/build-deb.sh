@@ -33,6 +33,20 @@ echo "  Building ${NAME}..."
 mkdir -p "$WORK/src"
 tar -C "$SRC" "$@" -cf - . | tar -C "$WORK/src" -xf -
 
+# A package made by an image build carries that build in its version
+# (0.1.0 becomes 0.1.0+20261116T182326Z), so that apt takes the packages of
+# a newer build as an update of the older ones.
+if [ -n "${ZERNEL_BUILD_ID:-}" ]; then
+    case "$ZERNEL_BUILD_ID" in
+        *[!0-9A-Za-z.~]*)
+            echo "ERROR: ZERNEL_BUILD_ID '${ZERNEL_BUILD_ID}' cannot be part of a version."
+            exit 1
+            ;;
+    esac
+    sed -i -E "1s/^([^ ]+) \(([^)]+)\)/\1 (\2+${ZERNEL_BUILD_ID})/" "$WORK/src/debian/changelog"
+    echo "    version $(sed -n -E '1s/^[^ ]+ \(([^)]+)\).*/\1/p' "$WORK/src/debian/changelog")"
+fi
+
 # A checkout on a Windows filesystem marks every file executable, and
 # debhelper would then try to run its own config files. Reset the modes.
 find "$WORK/src" -type f -exec chmod 0644 {} +

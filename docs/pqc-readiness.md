@@ -158,11 +158,11 @@ busctl call org.dyber.zernel.Pqcd /org/dyber/zernel/Pqcd org.dyber.zernel.Pqcd1 
 
 | | |
 |---|---|
-| `/usr/local/bin/zernel-pqcd` | The service |
+| `/usr/bin/zernel-pqcd` | The service (package zernel-pqcd) |
 | `/lib/systemd/system/zernel-pqcd.service` | Its unit. It runs as root with everything closed off except reading, and writing the two SSH folders above |
 | `/usr/share/dbus-1/system-services/org.dyber.zernel.Pqcd.service` | Starts it on first use |
 | `/usr/share/dbus-1/system.d/org.dyber.zernel.Pqcd.conf` | Who may own the name |
 | `/usr/share/polkit-1/actions/org.dyber.zernel.pqcd.policy` | The two actions |
 | `/var/lib/zernel-pqcd/pqcd.db` | Scans and the record of changes. The newest 500 scans are kept |
-| `/usr/local/bin/zernel-readiness-center` | The Readiness Center (desktop images) |
+| `/usr/bin/zernel-readiness-center` | The Readiness Center (package zernel-readiness-center, desktop images) |
 | `/usr/share/applications/org.dyber.zernel.readiness-center.desktop` | Its entry in the launcher |

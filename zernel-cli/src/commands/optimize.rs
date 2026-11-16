@@ -763,7 +763,7 @@ async fn run_auto(script: &str, output_path: &str) -> Result<()> {
             // Fallback: inline simple version
             println!("Generating optimized wrapper for {script}...");
             let original = std::fs::read_to_string(script)?;
-            let mut wrapper = format!("#!/usr/bin/env python3\n# Auto-optimized by Zernel\n");
+            let mut wrapper = String::from("#!/usr/bin/env python3\n# Auto-optimized by Zernel\n");
             wrapper.push_str("import torch, os\n");
             wrapper.push_str("torch.backends.cuda.matmul.allow_tf32 = True\n");
             wrapper.push_str("torch.backends.cudnn.allow_tf32 = True\n");

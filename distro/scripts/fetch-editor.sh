@@ -33,6 +33,12 @@ VSCODIUM_SHA256="988330df203f4d2dbfb9ee0052a0356a27af7c0a2a7ff606424c531ae4a7b53
 VSCODIUM_URL="https://github.com/VSCodium/vscodium/releases/download/${VSCODIUM_VERSION}/codium_${VSCODIUM_VERSION}_amd64.deb"
 
 ADDONS_VERSION="0.1.0"
+# Made by an image build, the package carries that build in its version, as
+# every Zernel package does (distro/scripts/build-deb.sh): a newer build is
+# then an update of it.
+if [ -n "${ZERNEL_BUILD_ID:-}" ]; then
+    ADDONS_VERSION="${ADDONS_VERSION}+${ZERNEL_BUILD_ID}"
+fi
 # publisher  name  version  platform (- for every platform)  SHA-256
 ADDONS="
 ms-python  python            2026.4.0  -          232aeafb01f069824fdd92d3e628c1c442bbcfa1d3cc945ff97076340bb2b4a6

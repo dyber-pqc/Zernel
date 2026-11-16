@@ -21,7 +21,7 @@ ConditionPathExists=/usr/bin/nvidia-smi
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/zerneld
+ExecStart=/usr/bin/zerneld
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=30

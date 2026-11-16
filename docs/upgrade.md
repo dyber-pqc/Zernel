@@ -1,129 +1,74 @@
-# Upgrade Guide
+# Updates
 
 > Copyright (C) 2026 Dyber, Inc.
 
-## Version Compatibility
+A Zernel machine is updated with apt, as its base distribution is, from
+three places:
 
-| From | To | Breaking Changes | Migration Required |
-|------|-----|-----------------|-------------------|
-| 0.1.0-alpha | 0.1.0 | None | No |
-
-## Upgrade Procedure
-
-### Binary Upgrade (Manual Install)
-
-```bash
-# 1. Stop running services
-sudo systemctl stop zernel-scheduler
-sudo systemctl stop zerneld
-
-# 2. Download new binaries
-curl -fsSL https://github.com/dyber-pqc/Zernel/releases/latest/download/zernel-linux-x86_64.tar.gz | tar xz
-cd zernel-linux-x86_64
-
-# 3. Install
-sudo cp zernel /usr/local/bin/
-sudo cp zerneld /usr/local/bin/
-sudo cp zernel-scheduler /usr/local/bin/
-
-# 4. Verify
-zernel --version
-zerneld --version
-
-# 5. Restart services
-sudo systemctl start zerneld
-sudo systemctl start zernel-scheduler
-
-# 6. Check health
-zernel doctor
-curl localhost:9091/health
-```
-
-### Debian Package Upgrade
+| Repository | What comes from it | Signed with |
+|---|---|---|
+| The base distribution's mirror | Everything that is not Zernel's own | Its own keys |
+| Zernel's repository, `https://apt.dyber.org`, suite `preview` | zernel and its services, Zernel ML Studio, the desktop, the Readiness Center, the Zernel fonts | Ed25519, checked by apt, and ML-DSA-65, checked by Zernel after the update |
+| VSCodium's repository, `https://download.vscodium.com/debs` | The editor under Zernel ML Studio | VSCodium's key |
 
 ```bash
 sudo apt update
-sudo apt upgrade zernel-cli zerneld zernel-scheduler
+sudo apt upgrade
 ```
 
-### Docker Upgrade
+The desktop's own update notices use the same repositories.
 
-```bash
-docker pull ghcr.io/dyber-pqc/zernel:latest
-docker compose up -d  # or restart your container
-```
+## Zernel's repository
 
-### Build from Source
+It is set up by the `zernel-archive` package (distro/zernel-archive):
+the source entry, the Ed25519 key apt checks the index with, the ML-DSA
+public key, and the user name and password the repository asks for. The
+repository is not public: every Zernel image carries that password, so
+that it can fetch updates, and nobody else can read it.
 
-```bash
-git pull origin main
-cargo build --workspace --release
-# Then follow binary install steps above
-```
+Every package of a build carries the build in its version, for example
+`0.1.0+20261116T182326Z`. The repository holds the packages of the newest
+published build only: an update brings everything to that build.
 
-## Data Migration
+**The second signature.** After every `apt update`,
+`/usr/lib/zernel-archive/check-mldsa` fetches the ML-DSA signature of the
+index apt has just taken and checks it with `zernel pqc verify`. When it
+cannot be fetched or does not hold, the update ends with an error that
+says why, and nothing from Zernel's repository is offered until an update
+brings an index whose signature holds. The index that passed is kept with
+its signature in `/var/lib/zernel-archive`. When apt could not reach the
+repository (the machine is offline, say) it keeps the index it had, and
+that index is checked again against the kept signature, so the Zernel
+packages stay on offer. apt's own check, the Ed25519 one, is the usual one
+for every repository; the post-quantum check is Zernel's, added after it.
 
-### Experiment Database
+Not tried: whether the desktop's software centre (PackageKit) runs apt's
+hooks, and so the ML-DSA check, when it updates.
 
-The SQLite experiment database at `~/.zernel/experiments/experiments.db` is forward-compatible. New columns are added with default values; old data is preserved.
+## The editor
 
-**Schema versioning**: The database is automatically migrated on first access by each new version. No manual migration required.
+Zernel ML Studio is VSCodium with Zernel's extensions. VSCodium's own
+repository brings new versions of the editor as VSCodium publishes them,
+and the `zernel-ml-studio` package gives each new version the Zernel ML
+Studio name and pictures again (a trigger runs
+`/usr/lib/zernel-ml-studio/name-editor`). Its settings stay in
+`~/.config/VSCodium`.
 
-If you need to back up:
-```bash
-cp ~/.zernel/experiments/experiments.db ~/.zernel/experiments/experiments.db.bak
-```
+## Going back
 
-### Model Registry
+The repository has no older builds. To go back to an earlier build, start
+or install that build's image.
 
-The model registry at `~/.zernel/models/registry.json` is a JSON file. New fields are added with defaults. Old entries work with new versions.
+## What is kept across updates
 
-### Job Database
+The records of each user are files in `~/.zernel`: the runs
+(`experiments/experiments.db` and a folder for each run), the saved
+models (`models/registry.json` and their folders), the keys of
+`zernel pqc` (`pqc/`), and the ML tools `zernel install` added. Updates do
+not touch them. A newer zernel reads what an older one wrote; a field it
+adds is missing from older records and treated as not known.
 
-The jobs database at `~/.zernel/jobs/jobs.db` follows the same pattern as experiments.
+## The kernel
 
-### Configuration
-
-`/etc/zernel/scheduler.toml` — new config fields use defaults if missing. Existing configs work without changes. To see new available options:
-
-```bash
-zernel-scheduler --dump-config
-```
-
-## Rollback
-
-If an upgrade causes issues:
-
-```bash
-# 1. Stop services
-sudo systemctl stop zernel-scheduler
-sudo systemctl stop zerneld
-
-# 2. Restore previous binaries (if you kept them)
-sudo cp /usr/local/bin/zernel.bak /usr/local/bin/zernel
-sudo cp /usr/local/bin/zerneld.bak /usr/local/bin/zerneld
-sudo cp /usr/local/bin/zernel-scheduler.bak /usr/local/bin/zernel-scheduler
-
-# 3. Restart
-sudo systemctl start zerneld
-sudo systemctl start zernel-scheduler
-```
-
-**Recommendation**: Before upgrading, back up your binaries:
-```bash
-for bin in zernel zerneld zernel-scheduler; do
-    sudo cp /usr/local/bin/$bin /usr/local/bin/$bin.bak
-done
-```
-
-## Kernel Upgrade
-
-If upgrading the Linux kernel (e.g., from 6.12 to 6.13):
-
-1. Install the new kernel package
-2. Verify `CONFIG_SCHED_CLASS_EXT=y` is set
-3. Reboot
-4. The Zernel scheduler will automatically reload on boot via systemd
-5. Run `zernel doctor` to verify
-
-The Zernel sysctl parameters (`/etc/sysctl.d/99-zernel.conf`) are applied automatically on each boot and do not need updating for kernel upgrades.
+The kernel comes from the base distribution's mirror. The Zernel sysctl
+settings (`/etc/sysctl.d/99-zernel.conf`) apply to every kernel at boot.

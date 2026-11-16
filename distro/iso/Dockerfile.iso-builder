@@ -26,7 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl git ca-certificates \
     build-essential pkg-config libssl-dev \
     debian-archive-keyring \
-    dpkg-dev debhelper librsvg2-bin \
+    dpkg-dev debhelper librsvg2-bin gnupg sqv \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Rust
@@ -44,4 +44,5 @@ ENV ZERNEL_BUILD_DIR=/tmp/zernel-iso-build
 CMD ["bash", "-c", "\
     bash ./distro/iso/build-iso.sh && \
     cp distro/iso/zernel-*.iso /output/ && \
+    { [ ! -d distro/iso/zernel-*-apt-repo-* ] || cp -r distro/iso/zernel-*-apt-repo-* /output/; } && \
     echo 'ISO files:' && ls -lh /output/*.iso || { echo 'ISO build failed'; exit 1; }"]

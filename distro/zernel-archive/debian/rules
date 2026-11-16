@@ -1,0 +1,24 @@
+#!/usr/bin/make -f
+# The repository's password is not in the source tree. The image build
+# passes the file that holds it in ZERNEL_APT_PASSWORD_FILE, and it goes
+# into /etc/apt/auth.conf.d/zernel.conf, readable by root only. Built
+# without it, the package has no password, and the repository answers 401.
+
+AUTH = debian/zernel-archive/etc/apt/auth.conf.d/zernel.conf
+PASSWORD_FILE = $(ZERNEL_APT_PASSWORD_FILE)
+
+%:
+	dh $@
+
+execute_after_dh_install:
+	if [ -n "$(PASSWORD_FILE)" ] && [ -r "$(PASSWORD_FILE)" ]; then \
+		install -d $(dir $(AUTH)); \
+		printf 'machine apt.dyber.org login zernel password %s\n' "$$(cat '$(PASSWORD_FILE)')" > $(AUTH); \
+	else \
+		echo "zernel-archive: built without the repository's password"; \
+	fi
+
+execute_after_dh_fixperms:
+	find debian/zernel-archive/etc debian/zernel-archive/usr/share -type f -exec chmod 0644 {} +
+	chmod 0755 debian/zernel-archive/usr/lib/zernel-archive/check-mldsa
+	if [ -e $(AUTH) ]; then chmod 0600 $(AUTH); fi

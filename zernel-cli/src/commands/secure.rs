@@ -347,8 +347,8 @@ pub async fn run(cmd: SecureCommands) -> Result<()> {
                     // Add ML-relevant audit rules
                     let rules = [
                         "-w /etc/zernel/ -p wa -k zernel_config",
-                        "-w /usr/local/bin/zernel -p x -k zernel_exec",
-                        "-w /usr/local/bin/zerneld -p x -k zerneld_exec",
+                        "-w /usr/bin/zernel -p x -k zernel_exec",
+                        "-w /usr/bin/zerneld -p x -k zerneld_exec",
                     ];
 
                     for rule in &rules {

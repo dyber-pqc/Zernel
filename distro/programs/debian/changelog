@@ -1,0 +1,10 @@
+zernel-programs (0.1.0) unstable; urgency=medium
+
+  * The programs of Zernel as packages, so that apt can update them:
+    zernel, zerneld, zernel-scheduler, zernel-pqcd, zernel-dashboard and
+    the Readiness Center. They used to be copied into /usr/local/bin of the
+    image, where nothing could update them; they are in /usr/bin now.
+  * Every build of the image gives them the build in their version
+    (distro/scripts/build-deb.sh), so that a newer build is an update.
+
+ -- Dyber, Inc. <engineering@dyber.org>  Mon, 16 Nov 2026 12:00:00 +0000

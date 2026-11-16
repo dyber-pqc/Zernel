@@ -1,0 +1,4 @@
+// After every apt update that succeeded: check the ML-DSA signature of
+// Zernel's repository index, and drop the index when it does not hold.
+// Added by the zernel-archive package.
+APT::Update::Post-Invoke-Success { "if [ -x /usr/lib/zernel-archive/check-mldsa ]; then /usr/lib/zernel-archive/check-mldsa; fi"; };
