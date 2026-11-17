@@ -29,6 +29,7 @@ const { RunPanels, VIEW_TYPE } = require('./src/runPanel');
 const { RunsTablePanel, VIEW_TYPE: RUNS_TABLE_VIEW_TYPE } = require('./src/runsTablePanel');
 const chat = require('./src/chat');
 const { ServersView } = require('./src/serversView');
+const { MachinesView, describe: describeMachine } = require('./src/machinesView');
 const { ChatPanels } = require('./src/chatPanel');
 const { ToolServer } = require('./src/toolServer');
 const { Toolbar } = require('./src/toolbar');
@@ -116,6 +117,9 @@ function activate(context) {
     };
     const servers = new ServersView(addedServers, keyFor);
     const serversTree = vscode.window.createTreeView('zernel.servers', { treeDataProvider: servers });
+    // The machines of ~/.ssh/config, to run on over SSH.
+    const machines = new MachinesView(() => settings().cli);
+    const machinesTree = vscode.window.createTreeView('zernel.machines', { treeDataProvider: machines });
     // zernel's tool server, for models that may look at runs, models and
     // data files. Data files are read in the open folders only, and with
     // no folder open, nowhere.
@@ -297,8 +301,11 @@ function activate(context) {
 
     // ------------------------------------------------------------ commands
 
-    /** @param {vscode.Uri} [uri] */
-    const runFile = async (uri) => {
+    /**
+     * @param {vscode.Uri} [uri]
+     * @param {string} [onMachine] the machine to run it on, when that was chosen already
+     */
+    const runFile = async (uri, onMachine) => {
         if (!vscode.workspace.isTrusted) {
             void vscode.window.showWarningMessage('Running a file as an experiment is off until you trust this folder.');
             return;
@@ -317,9 +324,48 @@ function activate(context) {
         const cwd = folder ? folder.uri.fsPath : path.dirname(target.fsPath);
         const script = path.relative(cwd, target.fsPath) || path.basename(target.fsPath);
 
+        // Where: this computer, or one of the machines of the SSH settings.
+        // Asked only when there are machines.
+        /** @type {string | null} */
+        let where = typeof onMachine === 'string' ? onMachine : null;
+        if (typeof onMachine !== 'string') {
+            if (machines.machines.length === 0) {
+                await machines.refresh();
+            }
+            if (machines.machines.length > 0) {
+                const lastWhere = context.workspaceState.get(`where:${target.toString()}`, '');
+                /** @type {(vscode.QuickPickItem & {name: string | null})[]} */
+                const choices = [
+                    { label: '$(device-desktop) This computer', description: 'here', name: null },
+                    ...machines.machines.map((machine) => ({ label: `$(vm) ${machine.name}`, description: describeMachine(machine), name: machine.name })),
+                ];
+                const first = choices.findIndex((choice) => (choice.name ?? '') === lastWhere);
+                if (first > 0) {
+                    choices.unshift(...choices.splice(first, 1));
+                }
+                const picked = await vscode.window.showQuickPick(choices, {
+                    title: `Run ${script} where?`,
+                    placeHolder: 'On this computer, or on a machine of your SSH settings: the folder is copied there and the run is recorded here',
+                    ignoreFocusOut: true,
+                });
+                if (!picked) {
+                    return;
+                }
+                where = picked.name;
+                await context.workspaceState.update(`where:${target.toString()}`, where ?? '');
+            }
+        }
+        if (where !== null) {
+            // A machine whose host key is not trusted yet is offered that first.
+            const known = machines.find(where);
+            if (known?.checked?.problemCode === 'unknown-host-key' && !(await trustMachine(where))) {
+                return;
+            }
+        }
+
         const remembered = `args:${target.toString()}`;
         const typed = await vscode.window.showInputBox({
-            title: `Run ${script} as an experiment`,
+            title: where ? `Run ${script} on ${where} as an experiment` : `Run ${script} as an experiment`,
             // It stays open when something else takes the focus, as the
             // editor's own pages do right after a folder is trusted.
             ignoreFocusOut: true,
@@ -344,11 +390,11 @@ function activate(context) {
 
         const before = new Set(runs.runs.map((run) => run.id));
         const task = new vscode.Task(
-            { type: 'zernel', script, args: scriptArgs },
+            where ? { type: 'zernel', script, args: scriptArgs, machine: where } : { type: 'zernel', script, args: scriptArgs },
             folder ?? vscode.TaskScope.Workspace,
-            `run ${script}`,
+            where ? `run ${script} on ${where}` : `run ${script}`,
             'zernel',
-            new vscode.ProcessExecution(settings().cli, ['run', script, ...scriptArgs], { cwd }),
+            new vscode.ProcessExecution(settings().cli, cli.runArgs(where, script, scriptArgs), { cwd }),
             [],
         );
         task.presentationOptions = {
@@ -1524,6 +1570,257 @@ function activate(context) {
         }
     };
 
+    // ------------------------------------------------------------ machines
+
+    /**
+     * The machine a command was given: a row of the list, a name, or the
+     * one selected.
+     * @param {unknown} target
+     * @returns {string | null}
+     */
+    const machineName = (target) => {
+        if (typeof target === 'string') {
+            return target;
+        }
+        if (target !== null && typeof target === 'object' && typeof (/** @type {any} */ (target).name) === 'string') {
+            return /** @type {any} */ (target).name;
+        }
+        return machinesTree.selection[0]?.name ?? null;
+    };
+
+    /**
+     * Shows the host key a machine offers and trusts it on a yes. The person
+     * is asked to check the fingerprint with whoever runs the machine:
+     * nothing here can tell a real key from one shown by someone in between.
+     * @param {string} name
+     * @returns {Promise<boolean>} true when the key is trusted
+     */
+    const trustMachine = async (name) => {
+        let key;
+        try {
+            key = await vscode.window.withProgress(
+                { location: vscode.ProgressLocation.Notification, title: `Asking ${name} for its host key` },
+                () => cli.readHostKey(settings().cli, name),
+            );
+        } catch (error) {
+            void vscode.window.showErrorMessage(`The host key of ${name} could not be read: ${say(error)}`);
+            return false;
+        }
+        if (key.known) {
+            void vscode.window.showWarningMessage(
+                `ssh knows a host key for ${name} already, and it is not the one ${name} shows now. Ask whoever runs the machine why. If the change is expected, remove the old key in a terminal with ssh-keygen -R, then trust the new one.`,
+                { modal: true },
+            );
+            return false;
+        }
+        const kind = key.kind ? key.kind.toLowerCase() : 'ed25519';
+        const yes = 'Trust This Key';
+        const answer = await vscode.window.showWarningMessage(
+            `Trust the host key of ${name}?`,
+            {
+                modal: true,
+                detail: `${key.address} shows this ${key.kind || ''} host key:\n\n${key.fingerprint}\n\nCheck it with whoever runs the machine before you trust it. On the machine, ssh-keygen -l -f /etc/ssh/ssh_host_${kind}_key.pub shows it. Once trusted, ML Studio connects to ${name} only while it shows this key.`,
+            },
+            yes,
+        );
+        if (answer !== yes) {
+            return false;
+        }
+        try {
+            await cli.trustHostKey(settings().cli, name, key.fingerprint);
+        } catch (error) {
+            void vscode.window.showErrorMessage(`The key was not trusted: ${say(error)}`);
+            return false;
+        }
+        await checkMachine(name, { quiet: true });
+        return true;
+    };
+
+    /**
+     * Logs in to a machine, looks at it, and says what was found.
+     * @param {string} name
+     * @param {{quiet?: boolean}} [options] quiet: say only what is wrong
+     */
+    const checkMachine = async (name, options = {}) => {
+        let machine;
+        try {
+            machine = await machines.check(name);
+        } catch (error) {
+            void vscode.window.showErrorMessage(`${name} could not be checked: ${say(error)}`);
+            return;
+        }
+        const checked = machine.checked;
+        // What the person asked to know is answered in a dialog: a notice
+        // with a button goes away after a few seconds and is easily missed.
+        if (checked?.problemCode === 'unknown-host-key') {
+            // The dialog of trustMachine shows the key and says why.
+            await trustMachine(name);
+            return;
+        }
+        if (!checked || !checked.reachable || checked.problem) {
+            void vscode.window.showWarningMessage(`${name} cannot be used now.`, { modal: true, detail: checked?.problem ?? 'The check gave no reason.' });
+            return;
+        }
+        if (checked.pythonMissing) {
+            const set = 'Set the Python…';
+            const answer = await vscode.window.showWarningMessage(
+                `${machine.python} was not found on ${name}.`,
+                { modal: true, detail: 'Runs on a machine start with the Python set for it. Set a command or a path that is there, such as ~/venvs/train/bin/python.' },
+                set,
+            );
+            if (answer === set) {
+                await setMachinePython(name);
+            }
+            return;
+        }
+        if (!options.quiet) {
+            void vscode.window.showInformationMessage(`${name} can be used. ${describeMachine(machine)}.`);
+        }
+    };
+
+    /** @param {string} name */
+    const setMachinePython = async (name) => {
+        const known = machines.find(name);
+        const python = await vscode.window.showInputBox({
+            title: `The Python that runs on ${name} start with`,
+            prompt: 'A command such as python3, or a path there such as ~/venvs/train/bin/python or /opt/conda/envs/train/bin/python.',
+            value: known?.python ?? 'python3',
+            ignoreFocusOut: true,
+            validateInput: (value) => (/^[A-Za-z0-9_.~/+][A-Za-z0-9_.~/+-]{0,255}$/.test(value.trim()) ? null : 'A command name or a path, without spaces.'),
+        });
+        if (python === undefined) {
+            return;
+        }
+        try {
+            await cli.setMachinePython(settings().cli, name, python.trim());
+        } catch (error) {
+            void vscode.window.showErrorMessage(say(error));
+            return;
+        }
+        await checkMachine(name);
+    };
+
+    const addMachine = async () => {
+        const name = await vscode.window.showInputBox({
+            title: 'Add a machine (1 of 4): a name',
+            prompt: 'What to call it here, such as gpu-box. It is added to your SSH settings under this name.',
+            ignoreFocusOut: true,
+            validateInput: (value) => (cli.MACHINE_NAME.test(value.trim()) && !value.trim().startsWith('.') && !value.trim().startsWith('-') ? null : 'Letters, digits, dots, dashes and underscores.'),
+        });
+        if (!name) {
+            return;
+        }
+        const host = await vscode.window.showInputBox({
+            title: 'Add a machine (2 of 4): where it is',
+            prompt: 'Its host name or address, such as gpu.example.org or 10.0.0.5.',
+            ignoreFocusOut: true,
+            validateInput: (value) => cli.machineProblem({ name: name.trim(), host: value.trim() }),
+        });
+        if (!host) {
+            return;
+        }
+        const user = await vscode.window.showInputBox({
+            title: 'Add a machine (3 of 4): the user',
+            prompt: 'The user to log in as there.',
+            value: os.userInfo().username,
+            ignoreFocusOut: true,
+            validateInput: (value) => cli.machineProblem({ name: name.trim(), host: host.trim(), user: value.trim() }),
+        });
+        if (user === undefined) {
+            return;
+        }
+        const port = await vscode.window.showInputBox({
+            title: 'Add a machine (4 of 4): the port',
+            prompt: 'The port of its SSH server.',
+            value: '22',
+            ignoreFocusOut: true,
+            validateInput: (value) => cli.machineProblem({ name: name.trim(), host: host.trim(), port: Number(value.trim()) }),
+        });
+        if (port === undefined) {
+            return;
+        }
+        const machine = { name: name.trim(), host: host.trim(), user: user.trim() || undefined, port: Number(port.trim()) === 22 ? undefined : Number(port.trim()) };
+        try {
+            await cli.addMachine(settings().cli, machine);
+        } catch (error) {
+            void vscode.window.showErrorMessage(`${machine.name} was not added: ${say(error)}`);
+            return;
+        }
+        await machines.refresh();
+        await checkMachine(machine.name);
+    };
+
+    /**
+     * Runs zernel in a tab of the terminal panel, then reads the runs again.
+     * @param {string} title
+     * @param {string[]} zernelArgs
+     */
+    const zernelInPanel = async (title, zernelArgs) => {
+        await runInPanel(title, settings().cli, zernelArgs, { cwd: os.homedir() });
+        await runs.refresh();
+        panels.refreshAll();
+    };
+
+    context.subscriptions.push(
+        machinesTree,
+        vscode.commands.registerCommand('zernel.machines.refresh', () => machines.refresh()),
+        vscode.commands.registerCommand('zernel.machines.add', addMachine),
+        vscode.commands.registerCommand('zernel.machines.check', (target) => {
+            const name = machineName(target);
+            return name ? checkMachine(name) : undefined;
+        }),
+        vscode.commands.registerCommand('zernel.machines.trust', (target) => {
+            const name = machineName(target);
+            return name ? trustMachine(name) : undefined;
+        }),
+        vscode.commands.registerCommand('zernel.machines.setPython', (target) => {
+            const name = machineName(target);
+            return name ? setMachinePython(name) : undefined;
+        }),
+        vscode.commands.registerCommand('zernel.machines.run', (target) => {
+            const name = machineName(target);
+            return name ? runFile(undefined, name) : undefined;
+        }),
+        vscode.commands.registerCommand('zernel.machines.terminal', (target) => {
+            const name = machineName(target);
+            if (!name || !cli.MACHINE_NAME.test(name)) {
+                return;
+            }
+            // The user's own ssh, in a terminal: it asks there what it asks.
+            const terminal = vscode.window.createTerminal({ name: `ssh ${name}`, shellPath: 'ssh', shellArgs: ['--', name] });
+            terminal.show();
+        }),
+        vscode.commands.registerCommand('zernel.machines.editConfig', async () => {
+            const file = path.join(os.homedir(), '.ssh', 'config');
+            if (!fs.existsSync(file)) {
+                void vscode.window.showInformationMessage('There are no SSH settings yet. Add a Machine makes them.');
+                return;
+            }
+            await vscode.window.showTextDocument(vscode.Uri.file(file));
+        }),
+        vscode.commands.registerCommand('zernel.runs.follow', (target) => {
+            const id = runId(target);
+            if (id && /^exp-[A-Za-z0-9-]{1,60}$/.test(id)) {
+                return zernelInPanel(`follow ${id}`, ['run', '--attach', id]);
+            }
+            return undefined;
+        }),
+        vscode.commands.registerCommand('zernel.runs.fetch', (target, file) => {
+            const id = runId(target);
+            if (!id || typeof file !== 'string') {
+                return undefined;
+            }
+            let fetchArgs;
+            try {
+                fetchArgs = cli.fetchArgs(id, file);
+            } catch (error) {
+                void vscode.window.showErrorMessage(say(error));
+                return undefined;
+            }
+            return zernelInPanel(`fetch ${file}`, fetchArgs);
+        }),
+    );
+
     context.subscriptions.push(
         output,
         runsTree,
@@ -1676,6 +1973,7 @@ function activate(context) {
     );
 
     void runs.refresh();
+    void machines.refresh();
     void gpus.refresh();
     void models.refresh();
     void datasets.refresh();

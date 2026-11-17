@@ -154,6 +154,7 @@ const RUN = {
     note: null,
     tags: [],
     usage: null,
+    machine: null,
 };
 
 /** What a run from before zernel noted its folder, its files and its use of the machine has of those. */

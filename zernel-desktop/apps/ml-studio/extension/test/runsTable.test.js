@@ -29,6 +29,7 @@ function raw(id, over = {}) {
         note: null,
         tags: [],
         usage: null,
+        machine: null,
         ...over,
     };
 }

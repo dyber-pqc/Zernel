@@ -26,6 +26,8 @@ const format = require('./format');
  * @property {string} stateLabel
  * @property {[string, string][]} facts label and value
  * @property {boolean} hasLog
+ * @property {boolean} canFollow a run on a machine that nobody follows now
+ * @property {string} followNote what to say about such a run, else empty
  *
  * @typedef {Object} Chart
  * @property {string} name
@@ -40,7 +42,8 @@ const format = require('./format');
  * @property {string} note
  *
  * @typedef {Object} Files the files a run wrote
- * @property {{path: string, size: string, written: string, checkpoint: boolean, canSave: boolean}[]} rows
+ * @property {string} title
+ * @property {{path: string, size: string, written: string, checkpoint: boolean, canSave: boolean, canFetch: boolean, fetched: boolean}[]} rows
  * @property {string} note
  *
  * @typedef {Object} Use what a run used of the machine
@@ -100,6 +103,10 @@ function facts(run, now) {
     } else if (run.duration_secs !== null) {
         rows.push(['Duration', format.duration(run.duration_secs)]);
     }
+    if (run.machine) {
+        rows.push(['Ran on', run.machine.address ? `${run.machine.name} (${run.machine.address})` : run.machine.name]);
+        rows.push(['Key exchange', run.machine.kexLabel ?? 'not read']);
+    }
     if (run.git_commit) {
         rows.push(['Git commit', run.git_commit]);
     }
@@ -122,6 +129,11 @@ function head(detail, letter, now) {
         stateLabel: format.stateLabel(run.state),
         facts: facts(run, now),
         hasLog: detail.logPath !== null,
+        canFollow: run.state === 'unfollowed',
+        followNote:
+            run.state === 'unfollowed'
+                ? `This run started on ${run.machine?.name ?? 'a machine'} and nobody follows it now: the connection was lost, or zernel was closed. It may well go on there. Follow it again to see where it stands; what it printed meanwhile comes first.`
+                : '',
     };
 }
 
@@ -162,24 +174,43 @@ function thinningNote(detail) {
  * @returns {Files | null}
  */
 function filesOf(detail) {
+    const machine = detail.outputs?.machine ?? detail.run.machine?.name ?? null;
+    const title = machine ? `Files it wrote on ${machine}` : 'Files it wrote';
     if (detail.outputs === null) {
         // A list is made when a run ends. A run from before lists were
         // made has none, and nothing is said about what it may have written.
-        return detail.run.state === 'running' ? { rows: [], note: 'The files this run writes are listed when it has ended.' } : null;
+        return detail.run.state === 'running' || detail.run.state === 'unfollowed'
+            ? { title, rows: [], note: 'The files this run writes are listed when it has ended.' }
+            : null;
     }
-    const rows = detail.outputs.files.map((file) => ({
-        path: file.path,
-        size: format.memory(file.sizeBytes),
-        written: format.dateTime(file.writtenAt),
-        checkpoint: file.checkpoint,
-        // Saving needs the folder the path is from.
-        canSave: file.checkpoint && detail.cwd !== null,
-    }));
+    const onMachine = detail.outputs.machine !== null;
+    const rows = detail.outputs.files.map((file) => {
+        // A file on a machine is saved from its copy here, once fetched.
+        const here = !onMachine || file.here === true;
+        return {
+            path: file.path,
+            size: format.memory(file.sizeBytes),
+            written: format.dateTime(file.writtenAt),
+            checkpoint: file.checkpoint,
+            // Saving needs the folder the path is from.
+            canSave: file.checkpoint && detail.cwd !== null && here,
+            canFetch: onMachine && !here && detail.cwd !== null,
+            fetched: onMachine && here,
+        };
+    });
     if (rows.length === 0) {
-        return { rows, note: 'This run wrote no files in the folder it was started in.' };
+        return { title, rows, note: onMachine ? `This run wrote no files in its folder on ${machine}.` : 'This run wrote no files in the folder it was started in.' };
     }
     const more = detail.outputs.truncated ? ' The folder was not looked through to the end, so there may be more.' : '';
+    if (onMachine) {
+        return {
+            title,
+            rows,
+            note: `Written in the copy of the folder on ${machine} while the run was going. They stay there: Fetch brings one to the same place in the folder here, which a checkpoint must be in to be saved as a model.${more}`,
+        };
+    }
     return {
+        title,
         rows,
         note: `Written in the folder the run was started in while it was going. A file another program wrote there in that time is listed too.${more}`,
     };

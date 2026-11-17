@@ -18,6 +18,7 @@ Everything is in the **Zernel ML Studio** pane.
 | GPU memory | Memory in use on each GPU, or why there are no figures | `zerneld` |
 | Models | Checkpoints kept with `zernel model save`, each with what is known of its signature | `zernel model list --json` |
 | Model servers | Servers that answer on this machine or were added, and their models | The servers |
+| Machines | The machines of your SSH settings to run on, with what the last check found | `zernel machine list --json` |
 
 The ML tools page, below, is not a list of the pane but a page of its own.
 
@@ -272,6 +273,36 @@ data file are balanced.
 - A model asks a tool at most 8 times in one reply and goes 6 rounds at
   most, then has to answer with what it has.
 
+## Runs on other machines
+
+The **Machines** list holds the hosts of your SSH settings
+(`~/.ssh/config`). **Add a Machine** (the + above the list) asks for a
+name, the host, the user and the port, adds them there, and checks the
+machine. Each machine shows where it is, whether its connection was made
+with a post-quantum key exchange (ML-KEM-768 with X25519, from OpenSSH
+9.9 on), and how many GPUs it has. The tooltip has the rest: the host key,
+the system, the Python runs start with, and whether rsync is there.
+
+A machine whose host key ssh does not know yet is not connected to. A
+click on it asks the machine for its key and shows the fingerprint, to be
+checked with whoever runs the machine. **Trust This Key** adds it only
+when the machine still offers that key. A machine whose key has changed is
+refused, with what to do.
+
+Once there is a machine, **Run** asks where to run: this computer or one
+of the machines. On a machine, the folder is copied there and the script
+runs there; the run is recorded here and its page is the same as for a
+run here, with the machine and its key exchange at the top. The files it
+wrote stay on the machine, and **Fetch** brings one to the same place in
+the folder here, where a checkpoint can be saved as a model. When the
+connection is lost the run goes on there; its page then says **Not
+followed**, and **Follow It Again** picks it up where it was. **Open a
+Terminal on This Machine** opens ssh to it in the editor's terminal, and
+**Set the Python for This Machine** sets the Python runs there start with.
+
+How all of this works, and what it does not do, is in
+[remote-machines.md](remote-machines.md).
+
 ## What it does not do
 
 - It is not an AI coding assistant. Its conversations can look at runs,
@@ -300,6 +331,9 @@ data file are balanced.
   (`~/.config/VSCodium`) and its command (`codium`) keep VSCodium's names.
 - There is no toolbar under the menu: the editor has no place for one. The
   buttons are along the status bar instead (see [Look](#look)).
+- It does not open folders on another machine: a run on a machine is
+  started from the files here. One run runs on one machine; training
+  across several at once is not part of it.
 
 ## How it is put together
 

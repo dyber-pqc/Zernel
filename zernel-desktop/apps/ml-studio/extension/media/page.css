@@ -141,6 +141,15 @@ p {
     background: var(--vscode-charts-yellow, #cca700);
 }
 
+.state-unfollowed .dot {
+    background: var(--vscode-charts-purple, #b180d7);
+}
+
+.follow-note {
+    margin: 14px 0 4px;
+    max-width: 60ch;
+}
+
 @keyframes pulse {
     50% {
         opacity: 0.3;

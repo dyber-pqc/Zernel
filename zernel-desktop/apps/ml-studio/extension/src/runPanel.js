@@ -165,6 +165,19 @@ class RunPanels {
             case 'askModel':
                 void vscode.commands.executeCommand('zernel.chat.askAboutRun', id);
                 break;
+            case 'follow':
+                if (entry.detail?.run.state === 'unfollowed') {
+                    void vscode.commands.executeCommand('zernel.runs.follow', entry.id);
+                }
+                break;
+            case 'fetch': {
+                // Only a file the run is listed to have written on its machine.
+                const listed = entry.detail?.outputs;
+                if (listed?.machine && listed.files.some((f) => f.path === message.path && f.here !== true)) {
+                    void vscode.commands.executeCommand('zernel.runs.fetch', entry.id, message.path);
+                }
+                break;
+            }
             case 'saveModel': {
                 // Only a file the run is listed to have written, in the
                 // folder it was started in.

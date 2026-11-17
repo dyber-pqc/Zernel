@@ -18,6 +18,7 @@ const ICONS = {
     failed: ['error', 'testing.iconFailed'],
     interrupted: ['debug-stop', 'charts.yellow'],
     queued: ['clock', 'descriptionForeground'],
+    unfollowed: ['debug-disconnect', 'charts.purple'],
 };
 
 /**
@@ -90,7 +91,7 @@ class RunsView {
         item.description = [...run.tags, format.runDescription(run)].filter(Boolean).join(' · ');
         const [icon, colour] = ICONS[/** @type {keyof typeof ICONS} */ (run.state)] ?? ['circle-outline', 'descriptionForeground'];
         item.iconPath = new vscode.ThemeIcon(icon, new vscode.ThemeColor(colour));
-        item.contextValue = run.state === 'running' ? 'run.running' : 'run.finished';
+        item.contextValue = run.state === 'running' ? 'run.running' : run.state === 'unfollowed' ? 'run.unfollowed' : 'run.finished';
         item.tooltip = tooltip(run);
         item.accessibilityInformation = {
             label: [run.name, format.stateLabel(run.state), run.tags.length > 0 ? `tagged ${run.tags.join(', ')}` : '', format.runDescription(run)].filter(Boolean).join(', '),

@@ -88,6 +88,12 @@
           "id": "zernel.servers",
           "name": "Model servers",
           "contextualTitle": "Zernel model servers"
+        },
+        {
+          "id": "zernel.machines",
+          "name": "Machines",
+          "contextualTitle": "Zernel machines",
+          "visibility": "collapsed"
         }
       ]
     },
@@ -176,6 +182,11 @@
         "view": "zernel.datasets",
         "contents": "Open a folder to list its data files here, or pick one file.\n[Summarise a file](command:zernel.dataset.open)",
         "when": "zernel.datasets == 'no-folder'"
+      },
+      {
+        "view": "zernel.machines",
+        "contents": "No machines yet.\nA machine is a host of your SSH settings (~/.ssh/config). A script run on one is copied there with its folder, and its run is recorded here, with its metrics and what it uses of that machine.\n[Add a Machine](command:zernel.machines.add)",
+        "when": "zernel.machines == 'none'"
       }
     ],
     "commands": [
@@ -380,6 +391,64 @@
         "title": "ML Tools",
         "category": "Zernel",
         "icon": "$(tools)"
+      },
+      {
+        "command": "zernel.machines.add",
+        "title": "Add a Machine",
+        "category": "Zernel",
+        "icon": "$(add)"
+      },
+      {
+        "command": "zernel.machines.refresh",
+        "title": "Refresh Machines",
+        "category": "Zernel",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "zernel.machines.check",
+        "title": "Check Machine",
+        "category": "Zernel",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "zernel.machines.trust",
+        "title": "Trust Host Key of Machine",
+        "category": "Zernel",
+        "icon": "$(key)"
+      },
+      {
+        "command": "zernel.machines.run",
+        "title": "Run the Open File on This Machine",
+        "category": "Zernel",
+        "icon": "$(play)"
+      },
+      {
+        "command": "zernel.machines.terminal",
+        "title": "Open a Terminal on This Machine",
+        "category": "Zernel",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "zernel.machines.setPython",
+        "title": "Set the Python for This Machine",
+        "category": "Zernel"
+      },
+      {
+        "command": "zernel.machines.editConfig",
+        "title": "Edit SSH Settings",
+        "category": "Zernel",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "zernel.runs.follow",
+        "title": "Follow Run Again",
+        "category": "Zernel",
+        "icon": "$(debug-disconnect)"
+      },
+      {
+        "command": "zernel.runs.fetch",
+        "title": "Fetch File from Machine",
+        "category": "Zernel"
       }
     ],
     "menus": {
@@ -448,6 +517,21 @@
           "command": "zernel.tools.open",
           "when": "view == zernel.servers",
           "group": "more@0"
+        },
+        {
+          "command": "zernel.machines.add",
+          "when": "view == zernel.machines",
+          "group": "navigation@1"
+        },
+        {
+          "command": "zernel.machines.refresh",
+          "when": "view == zernel.machines",
+          "group": "navigation@2"
+        },
+        {
+          "command": "zernel.machines.editConfig",
+          "when": "view == zernel.machines",
+          "group": "1_settings@1"
         }
       ],
       "view/item/context": [
@@ -570,6 +654,46 @@
           "command": "zernel.servers.removeModel",
           "when": "view == zernel.servers && viewItem == chatModel.ollama",
           "group": "9_remove@1"
+        },
+        {
+          "command": "zernel.machines.run",
+          "when": "view == zernel.machines && viewItem =~ /^machine\\.usable/",
+          "group": "inline@1"
+        },
+        {
+          "command": "zernel.machines.check",
+          "when": "view == zernel.machines && viewItem =~ /^machine/",
+          "group": "inline@2"
+        },
+        {
+          "command": "zernel.machines.run",
+          "when": "view == zernel.machines && viewItem =~ /^machine\\.usable/",
+          "group": "1_run@1"
+        },
+        {
+          "command": "zernel.machines.check",
+          "when": "view == zernel.machines && viewItem =~ /^machine/",
+          "group": "1_run@2"
+        },
+        {
+          "command": "zernel.machines.trust",
+          "when": "view == zernel.machines && viewItem =~ /unknownKey/",
+          "group": "2_key@1"
+        },
+        {
+          "command": "zernel.machines.setPython",
+          "when": "view == zernel.machines && viewItem =~ /^machine/",
+          "group": "3_set@1"
+        },
+        {
+          "command": "zernel.machines.terminal",
+          "when": "view == zernel.machines && viewItem =~ /^machine/",
+          "group": "4_terminal@1"
+        },
+        {
+          "command": "zernel.runs.follow",
+          "when": "view == zernel.runs && viewItem == run.unfollowed",
+          "group": "1_open@9"
         }
       ],
       "editor/title/run": [
@@ -635,6 +759,34 @@
         },
         {
           "command": "zernel.servers.removeModel",
+          "when": "false"
+        },
+        {
+          "command": "zernel.machines.check",
+          "when": "false"
+        },
+        {
+          "command": "zernel.machines.trust",
+          "when": "false"
+        },
+        {
+          "command": "zernel.machines.run",
+          "when": "false"
+        },
+        {
+          "command": "zernel.machines.terminal",
+          "when": "false"
+        },
+        {
+          "command": "zernel.machines.setPython",
+          "when": "false"
+        },
+        {
+          "command": "zernel.runs.follow",
+          "when": "false"
+        },
+        {
+          "command": "zernel.runs.fetch",
           "when": "false"
         }
       ],
@@ -724,6 +876,10 @@
               "type": "string"
             },
             "description": "Arguments for the script. Named ones are recorded as the settings of the run."
+          },
+          "machine": {
+            "type": "string",
+            "description": "The machine of your SSH settings the script runs on. Without it, this computer."
           }
         }
       }

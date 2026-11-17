@@ -92,6 +92,9 @@
             actions.appendChild(button('Compare with another run', { type: 'compare', id: head.id }));
             actions.appendChild(button('Ask a model about it', { type: 'askModel', id: head.id }));
         }
+        if (head.canFollow && page && page.mode === 'run') {
+            actions.insertBefore(button('Follow It Again', { type: 'follow', id: head.id }), actions.firstChild);
+        }
         actions.appendChild(button('Copy ID', { type: 'copyId', id: head.id }));
 
         const facts = el('dl', { class: 'facts' });
@@ -110,6 +113,7 @@
             ]),
             el('div', { class: 'id', text: head.id }),
             facts,
+            head.followNote ? el('p', { class: 'quiet follow-note', text: head.followNote }) : null,
             actions,
         ]);
     }
@@ -179,7 +183,7 @@
      * @param {string} id
      */
     function filesBlock(files, id) {
-        const section = el('section', {}, [el('h3', { text: 'Files it wrote' }), el('p', { class: 'quiet', text: files.note })]);
+        const section = el('section', {}, [el('h3', { text: files.title }), el('p', { class: 'quiet', text: files.note })]);
         if (files.rows.length === 0) {
             return section;
         }
@@ -202,7 +206,14 @@
             if (save) {
                 save.setAttribute('aria-label', `Save ${row.path} as a model`);
             }
-            body.appendChild(el('tr', {}, [name, el('td', { text: row.size, class: 'value' }), el('td', { text: row.written }), el('td', { class: 'act' }, [save])]));
+            const fetch = row.canFetch ? button('Fetch', { type: 'fetch', id, path: row.path }) : null;
+            if (fetch) {
+                fetch.setAttribute('aria-label', `Fetch ${row.path} to the folder here`);
+            }
+            const fetched = row.fetched && !save ? el('span', { class: 'quiet', text: 'here too' }) : null;
+            body.appendChild(
+                el('tr', {}, [name, el('td', { text: row.size, class: 'value' }), el('td', { text: row.written }), el('td', { class: 'act' }, [fetch, save, fetched])]),
+            );
         }
         section.appendChild(el('table', { class: 'files' }, [el('thead', {}, [head]), body]));
         return section;

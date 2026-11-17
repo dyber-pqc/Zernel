@@ -24,7 +24,7 @@ test('the list of runs is read as zernel prints it', () => {
     assert.equal(runs.length, 1);
     // A zernel from before notes, tags and the looks at the machine says
     // nothing of them, which reads as none.
-    assert.deepEqual(runs[0], { ...RUN, note: null, tags: [], usage: null });
+    assert.deepEqual(runs[0], { ...RUN, note: null, tags: [], usage: null, machine: null });
 });
 
 test('an empty list is a list', () => {

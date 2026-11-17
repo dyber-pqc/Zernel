@@ -34,6 +34,17 @@ const MAX_OUTPUT = 64 * 1024 * 1024;
  * @property {string | null} note what its owner wrote about the run
  * @property {string[]} tags
  * @property {Usage | null} usage what it used of the machine, or null for a run that was not looked at
+ * @property {RunMachine | null} machine the machine it ran on over SSH, or null for a run on this computer
+ */
+
+/**
+ * The machine a run ran on.
+ * @typedef {Object} RunMachine
+ * @property {string} name its name in ~/.ssh/config
+ * @property {string} address
+ * @property {string} folder the copy of the folder there, which its files are in
+ * @property {string | null} kexLabel the key exchange of its connection, in words
+ * @property {boolean | null} postQuantum
  */
 
 /**
@@ -64,6 +75,7 @@ const MAX_OUTPUT = 64 * 1024 * 1024;
  * @property {number} sizeBytes
  * @property {string} writtenAt
  * @property {boolean} checkpoint true when its name ends as model weights do
+ * @property {boolean | null} here for a file on a machine: whether a copy is in the folder here; null for a run on this computer
  */
 
 /**
@@ -81,7 +93,7 @@ const MAX_OUTPUT = 64 * 1024 * 1024;
  * @property {Point[]} series
  * @property {string | null} cwd the folder the run was started in
  * @property {string | null} scriptSha256
- * @property {{truncated: boolean, files: OutputFile[]} | null} outputs null for a run whose folder was not looked through
+ * @property {{truncated: boolean, files: OutputFile[], machine: string | null} | null} outputs null for a run whose folder was not looked through; machine is where the files are, for a run on one
  * @property {UsagePoint[]} usageSeries
  */
 
@@ -348,6 +360,29 @@ function toRun(raw) {
         // A tag goes on a command line, so only plain ones are taken.
         tags: Array.isArray(r.tags) ? r.tags.filter((tag) => typeof tag === 'string' && RUN_TAG.test(tag)) : [],
         usage: toUsage(r.usage),
+        machine: toRunMachine(r.machine),
+    };
+}
+
+/**
+ * @param {unknown} raw the `machine` of a run
+ * @returns {RunMachine | null}
+ */
+function toRunMachine(raw) {
+    if (raw === null || typeof raw !== 'object') {
+        return null;
+    }
+    const m = /** @type {Record<string, unknown>} */ (raw);
+    const name = text(m.name);
+    if (!name || !MACHINE_NAME.test(name)) {
+        return null;
+    }
+    return {
+        name,
+        address: text(m.address) ?? '',
+        folder: text(m.folder) ?? '',
+        kexLabel: text(m.kex_label),
+        postQuantum: typeof m.post_quantum === 'boolean' ? m.post_quantum : null,
     };
 }
 
@@ -430,9 +465,16 @@ function toOutputs(raw) {
         if (!path || path.startsWith('/') || path.split('/').includes('..')) {
             continue;
         }
-        files.push({ path, sizeBytes: finite(f.size_bytes) ?? 0, writtenAt: text(f.written_at) ?? '', checkpoint: f.checkpoint === true });
+        files.push({
+            path,
+            sizeBytes: finite(f.size_bytes) ?? 0,
+            writtenAt: text(f.written_at) ?? '',
+            checkpoint: f.checkpoint === true,
+            here: typeof f.here === 'boolean' ? f.here : null,
+        });
     }
-    return { truncated: o.truncated === true, files };
+    const machine = text(/** @type {Record<string, unknown>} */ (raw).machine);
+    return { truncated: o.truncated === true, files, machine: machine && MACHINE_NAME.test(machine) ? machine : null };
 }
 
 /**
@@ -1021,8 +1063,274 @@ function initProject(binary, parent, name) {
     });
 }
 
+// ------------------------------------------------------------- machines
+
+/**
+ * A machine of ~/.ssh/config, with what the last check found there.
+ * @typedef {Object} Machine
+ * @property {string} name
+ * @property {string | null} address user@host, with the port when it is not 22
+ * @property {string} python the Python runs there start with
+ * @property {MachineCheck | null} checked null before the first check
+ * @property {string | null} kexLabel the key exchange of the last check, in words
+ * @property {boolean | null} postQuantum
+ *
+ * @typedef {Object} MachineCheck
+ * @property {string | null} at
+ * @property {boolean} reachable
+ * @property {string | null} problem why it cannot be used, in words, when it cannot
+ * @property {string | null} problemCode unknown-host-key, changed-host-key, login-refused, unreachable or other
+ * @property {string | null} hostKey
+ * @property {string | null} os
+ * @property {string | null} pythonVersion
+ * @property {boolean} pythonMissing
+ * @property {boolean} rsync
+ * @property {number | null} cpus
+ * @property {number | null} memoryMib
+ * @property {string[]} gpus
+ *
+ * @typedef {Object} HostKey
+ * @property {string} name
+ * @property {string} address
+ * @property {boolean} known true when ssh knows a key for it already
+ * @property {string} fingerprint SHA256:...
+ * @property {string} kind ED25519, ECDSA or RSA
+ */
+
+/** A machine name is what zernel and ssh take as one: never an option. */
+const MACHINE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/;
+/** A host name or an address. */
+const MACHINE_HOST = /^[A-Za-z0-9_[\]:][A-Za-z0-9._:[\]-]{0,252}$/;
+const MACHINE_USER = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/;
+const FINGERPRINT = /^SHA256:[A-Za-z0-9+/=]{20,}$/;
+const PYTHON_PATH = /^[A-Za-z0-9_.~/+][A-Za-z0-9_.~/+-]{0,255}$/;
+/** A check logs in and looks around: it may take a while. */
+const MACHINE_TIMEOUT_MS = 120000;
+
+/**
+ * @param {unknown} raw
+ * @returns {MachineCheck | null}
+ */
+function toMachineCheck(raw) {
+    if (raw === null || typeof raw !== 'object') {
+        return null;
+    }
+    const c = /** @type {Record<string, unknown>} */ (raw);
+    return {
+        at: text(c.at),
+        reachable: c.reachable === true,
+        problem: text(c.problem),
+        problemCode: text(c.problem_code),
+        hostKey: text(c.host_key),
+        os: text(c.os) ?? text(c.system),
+        pythonVersion: text(c.python_version),
+        pythonMissing: c.python_missing === true,
+        rsync: c.rsync === true,
+        cpus: finite(c.cpus),
+        memoryMib: finite(c.memory_mib),
+        gpus: Array.isArray(c.gpus) ? c.gpus.filter((g) => typeof g === 'string') : [],
+    };
+}
+
+/**
+ * @param {unknown} raw
+ * @returns {Machine | null}
+ */
+function toMachine(raw) {
+    if (raw === null || typeof raw !== 'object') {
+        return null;
+    }
+    const m = /** @type {Record<string, unknown>} */ (raw);
+    const name = text(m.name);
+    if (!name || !MACHINE_NAME.test(name)) {
+        return null;
+    }
+    return {
+        name,
+        address: text(m.address),
+        python: text(m.python) ?? 'python3',
+        checked: toMachineCheck(m.checked),
+        kexLabel: text(m.kex_label),
+        postQuantum: typeof m.post_quantum === 'boolean' ? m.post_quantum : null,
+    };
+}
+
+/**
+ * @param {string} output what `zernel machine list --json` printed
+ * @returns {Machine[]}
+ */
+function parseMachines(output) {
+    const json = parseEnvelope(output, 'the list of machines');
+    if (!Array.isArray(json.machines)) {
+        throw new CliError('format', 'The answer of zernel has no list of machines.');
+    }
+    return json.machines.map(toMachine).filter((machine) => machine !== null);
+}
+
+/**
+ * @param {string} output what `zernel machine check --json` printed
+ * @returns {Machine}
+ */
+function parseMachineCheck(output) {
+    const machine = toMachine(parseEnvelope(output, 'the check of a machine').machine);
+    if (!machine) {
+        throw new CliError('format', 'The answer of zernel has no machine in it.');
+    }
+    return machine;
+}
+
+/**
+ * @param {string} output what `zernel machine host-key --json` printed
+ * @returns {HostKey}
+ */
+function parseHostKey(output) {
+    const json = parseEnvelope(output, 'the host key of a machine');
+    const h = json.host_key !== null && typeof json.host_key === 'object' ? /** @type {Record<string, unknown>} */ (json.host_key) : {};
+    const key = h.key !== null && typeof h.key === 'object' ? /** @type {Record<string, unknown>} */ (h.key) : {};
+    const fingerprint = text(key.fingerprint);
+    const name = text(h.name);
+    if (!fingerprint || !FINGERPRINT.test(fingerprint) || !name) {
+        throw new CliError('format', 'The answer of zernel has no fingerprint in it.');
+    }
+    return { name, address: text(h.address) ?? name, known: h.known === true, fingerprint, kind: text(key.kind) ?? '' };
+}
+
+/** @param {string} binary */
+async function listMachines(binary) {
+    return parseMachines(await run(binary, ['machine', 'list', '--json'], 30000));
+}
+
+/**
+ * @param {string} binary
+ * @param {string} name
+ */
+async function checkMachine(binary, name) {
+    if (!MACHINE_NAME.test(name)) {
+        throw new CliError('failed', `Not a machine name: ${name}`);
+    }
+    return parseMachineCheck(await run(binary, ['machine', 'check', name, '--json'], MACHINE_TIMEOUT_MS));
+}
+
+/**
+ * The key a machine offers, without logging in or trusting it.
+ * @param {string} binary
+ * @param {string} name
+ */
+async function readHostKey(binary, name) {
+    if (!MACHINE_NAME.test(name)) {
+        throw new CliError('failed', `Not a machine name: ${name}`);
+    }
+    return parseHostKey(await run(binary, ['machine', 'host-key', name, '--json'], MACHINE_TIMEOUT_MS));
+}
+
+/**
+ * @param {string} binary
+ * @param {string} name
+ * @param {string} fingerprint the one the person was shown and accepted
+ */
+async function trustHostKey(binary, name, fingerprint) {
+    if (!MACHINE_NAME.test(name) || !FINGERPRINT.test(fingerprint)) {
+        throw new CliError('failed', 'Not a machine name and a fingerprint.');
+    }
+    await run(binary, ['machine', 'trust', name, '--fingerprint', fingerprint, '--json'], MACHINE_TIMEOUT_MS);
+}
+
+/**
+ * Adds a machine to ~/.ssh/config.
+ * @param {string} binary
+ * @param {{name: string, host: string, user?: string, port?: number}} machine
+ */
+async function addMachine(binary, machine) {
+    const problem = machineProblem(machine);
+    if (problem) {
+        throw new CliError('failed', problem);
+    }
+    const args = ['machine', 'add', machine.name, '--host', machine.host];
+    if (machine.user) {
+        args.push('--user', machine.user);
+    }
+    if (machine.port !== undefined) {
+        args.push('--port', String(machine.port));
+    }
+    await run(binary, [...args, '--json']);
+}
+
+/**
+ * What is wrong with a machine about to be added, or null.
+ * @param {{name: string, host: string, user?: string, port?: number}} machine
+ */
+function machineProblem(machine) {
+    if (!MACHINE_NAME.test(machine.name)) {
+        return 'A machine name is letters, digits, dots, dashes and underscores, and does not start with a dot or a dash.';
+    }
+    if (!MACHINE_HOST.test(machine.host)) {
+        return 'A host is a name such as gpu.example.org or an address such as 10.0.0.5.';
+    }
+    if (machine.user !== undefined && !MACHINE_USER.test(machine.user)) {
+        return 'A user name is letters, digits, dots, dashes and underscores.';
+    }
+    if (machine.port !== undefined && (!Number.isInteger(machine.port) || machine.port < 1 || machine.port > 65535)) {
+        return 'A port is a number from 1 to 65535.';
+    }
+    return null;
+}
+
+/**
+ * @param {string} binary
+ * @param {string} name
+ * @param {string} python a command or a path there
+ */
+async function setMachinePython(binary, name, python) {
+    if (!MACHINE_NAME.test(name) || !PYTHON_PATH.test(python)) {
+        throw new CliError('failed', 'A Python is a command such as python3 or a path such as ~/venvs/train/bin/python.');
+    }
+    await run(binary, ['machine', 'set', name, '--python', python]);
+}
+
+/**
+ * The arguments that run a script on a machine, or here when `machine` is null.
+ * @param {string | null} machine
+ * @param {string} script
+ * @param {string[]} scriptArgs
+ */
+function runArgs(machine, script, scriptArgs) {
+    if (machine === null) {
+        return ['run', script, ...scriptArgs];
+    }
+    if (!MACHINE_NAME.test(machine)) {
+        throw new CliError('failed', `Not a machine name: ${machine}`);
+    }
+    return ['run', '--on', machine, script, ...scriptArgs];
+}
+
+/**
+ * The arguments that fetch a file a run wrote on its machine. Only a path
+ * inside its folder.
+ * @param {string} id
+ * @param {string} file
+ */
+function fetchArgs(id, file) {
+    if (!RUN_ID.test(id) || file === '' || file.startsWith('/') || file.split('/').some((part) => part === '..' || part === '.' || part === '') || file.includes('\n')) {
+        throw new CliError('failed', `Not a file of a run: ${file}`);
+    }
+    return ['exp', 'fetch', id, file];
+}
+
 module.exports = {
     CliError,
+    MACHINE_NAME,
+    addMachine,
+    checkMachine,
+    fetchArgs,
+    listMachines,
+    machineProblem,
+    parseHostKey,
+    parseMachineCheck,
+    parseMachines,
+    readHostKey,
+    runArgs,
+    setMachinePython,
+    trustHostKey,
     MODEL_NAME,
     MODEL_TAG,
     NOTE_MAX,

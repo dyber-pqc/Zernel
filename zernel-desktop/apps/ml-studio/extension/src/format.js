@@ -17,6 +17,7 @@ const STATE_LABELS = {
     failed: 'Failed',
     interrupted: 'Interrupted',
     queued: 'Queued',
+    unfollowed: 'Not followed',
 };
 
 /**
