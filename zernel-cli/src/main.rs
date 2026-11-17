@@ -8,6 +8,7 @@ mod experiments;
 mod mcp;
 mod pqc;
 mod python;
+mod remote;
 mod telemetry;
 pub mod validation;
 mod zql;
@@ -22,6 +23,7 @@ use clap::{Parser, Subcommand};
 #[command(after_help = "Examples:
   zernel init my-project         Scaffold a new ML project
   zernel run train.py            Run with automatic tracking
+  zernel run --on gpu train.py   Run on a machine over SSH, tracked here
   zernel watch                   What zerneld reports about the GPUs
   zernel gpu status              GPU management
   zernel bench all               Run ML benchmark suite
@@ -52,14 +54,30 @@ enum Commands {
         template: Option<commands::init::Template>,
     },
     /// Run a training script with automatic telemetry and experiment tracking
+    #[command(after_help = "On a machine: zernel run --on gpu-box train.py --lr 0.01
+The options of zernel come before the script; what follows it is the script's.")]
     Run {
         /// The Python script to run
-        script: String,
+        #[arg(required_unless_present = "attach")]
+        script: Option<String>,
         /// Arguments for the script. Named ones (--lr 0.01) are recorded
         /// as the settings of the run
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
+        /// Run it on a machine of your SSH settings: this folder is copied
+        /// there and the run is recorded here (see zernel machine)
+        #[arg(long, value_name = "MACHINE", conflicts_with = "attach")]
+        on: Option<String>,
+        /// With --on: the Python to start the script with there, for this run
+        #[arg(long, requires = "on")]
+        python: Option<String>,
+        /// Follow a run on a machine again, after zernel let go of it
+        #[arg(long, value_name = "ID", conflicts_with = "script")]
+        attach: Option<String>,
     },
+    /// Machines to run on over SSH: the hosts of ~/.ssh/config
+    #[command(subcommand)]
+    Machine(commands::machine::MachineCommands),
     /// Full-screen view of what zerneld reports about this machine's GPUs
     Watch {
         /// Show built-in, invented figures instead of this machine's
@@ -217,7 +235,21 @@ async fn run() -> Result<()> {
 
     match cli.command {
         Commands::Init { name, template } => commands::init::run(&name, template).await,
-        Commands::Run { script, args } => commands::run::run(&script, &args).await,
+        Commands::Run {
+            script,
+            args,
+            on,
+            python,
+            attach,
+        } => match (attach, on, script) {
+            (Some(id), _, _) => remote::run::attach(&id).await,
+            (None, Some(machine), Some(script)) => {
+                remote::run::start(&machine, &script, &args, python.as_deref()).await
+            }
+            (None, None, Some(script)) => commands::run::run(&script, &args).await,
+            (None, _, None) => Err(anyhow::anyhow!("name the script to run")),
+        },
+        Commands::Machine(cmd) => commands::machine::run(cmd).await,
         Commands::Watch { demo } => commands::watch::run(demo).await,
         Commands::Doctor => commands::doctor::run().await,
         Commands::Gpu(cmd) => commands::gpu::run(cmd).await,

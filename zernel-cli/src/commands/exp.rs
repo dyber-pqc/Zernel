@@ -71,6 +71,19 @@ pub enum ExpCommands {
         #[arg(required = true)]
         tags: Vec<String>,
     },
+    /// Bring a file a run wrote on its machine to the folder it was started from here
+    Fetch {
+        /// Experiment ID
+        id: String,
+        /// The file, as the run's list of files names it
+        path: String,
+        /// Put it under this folder instead
+        #[arg(long, value_name = "FOLDER")]
+        to: Option<std::path::PathBuf>,
+        /// Print JSON for other programs to read
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// The folder of a run that is in the records. Only an id of the kind
@@ -129,11 +142,11 @@ pub async fn run(cmd: ExpCommands) -> Result<()> {
             }
 
             let header = format!(
-                "{:<28} {:<24} {:<11} {:>10} {:>10} {:>10}  {}",
+                "{:<28} {:<24} {:<12} {:>10} {:>10} {:>10}  {}",
                 "ID", "Name", "Status", "Loss", "Acc", "Duration", "Tags"
             );
             println!("{header}");
-            println!("{}", "-".repeat(104));
+            println!("{}", "-".repeat(105));
 
             for exp in &experiments {
                 let loss = exp
@@ -155,7 +168,7 @@ pub async fn run(cmd: ExpCommands) -> Result<()> {
                 let tags = notes::read(&dir).tags.join(" ");
 
                 println!(
-                    "{:<28} {:<24} {:<11} {:>10} {:>10} {:>10}  {}",
+                    "{:<28} {:<24} {:<12} {:>10} {:>10} {:>10}  {}",
                     exp.id, exp.name, state, loss, acc, duration, tags
                 );
             }
@@ -185,6 +198,14 @@ pub async fn run(cmd: ExpCommands) -> Result<()> {
             println!("  Name:       {}", exp.name);
             println!("  Status:     {}", report::state(&exp, &dir));
             println!("  Script:     {}", exp.script.as_deref().unwrap_or("-"));
+            let machine = report::RunMachine::read(&dir);
+            if let Some(machine) = &machine {
+                println!("  Ran on:     {} ({})", machine.name, machine.address);
+                println!(
+                    "  Exchange:   {}",
+                    machine.kex_label.as_deref().unwrap_or("not read")
+                );
+            }
             println!("  Git commit: {}", exp.git_commit.as_deref().unwrap_or("-"));
             println!(
                 "  Created:    {}",
@@ -232,7 +253,13 @@ pub async fn run(cmd: ExpCommands) -> Result<()> {
 
             if let Some(written) = outputs::read(&dir) {
                 if !written.files.is_empty() {
-                    println!("\n  Files written in its folder while it ran:");
+                    match &written.machine {
+                        Some(on) => println!(
+                            "\n  Files written in its folder on {on} while it ran. They stay there: zernel exp fetch {} <path>",
+                            exp.id
+                        ),
+                        None => println!("\n  Files written in its folder while it ran:"),
+                    }
                     for file in written.files.iter().take(20) {
                         let what = if file.checkpoint {
                             "  looks like a checkpoint"
@@ -303,6 +330,21 @@ pub async fn run(cmd: ExpCommands) -> Result<()> {
                 println!("{id}: {removed} taken off. It has no tags now.");
             } else {
                 println!("{id}: {removed} taken off. Tags: {}", said.tags.join(" "));
+            }
+        }
+        ExpCommands::Fetch { id, path, to, json } => {
+            let here = crate::remote::run::fetch(&id, &path, to.as_deref()).await?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string(&serde_json::json!({
+                        "schema": SCHEMA,
+                        "fetched": path,
+                        "to": here.display().to_string(),
+                    }))?
+                );
+            } else {
+                println!("Fetched {path} to {}", here.display());
             }
         }
     }

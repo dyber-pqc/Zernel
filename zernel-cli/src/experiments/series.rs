@@ -50,6 +50,16 @@ impl Writer {
         Ok(Self { file })
     }
 
+    /// Goes on with the history a run has, for a run on a machine that is
+    /// followed again.
+    pub fn append_to(dir: &Path) -> std::io::Result<Self> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join(FILE_NAME))?;
+        Ok(Self { file })
+    }
+
     /// Adds one reading. Values JSON cannot hold (NaN, infinity) are kept by
     /// name only.
     pub fn append(&mut self, t: f64, values: &HashMap<String, f64>) -> std::io::Result<()> {

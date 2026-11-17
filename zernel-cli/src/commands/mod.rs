@@ -20,6 +20,7 @@ pub mod job;
 pub mod job_k8s;
 pub mod job_ssh;
 pub mod log;
+pub mod machine;
 pub mod marketplace;
 pub mod migrate;
 pub mod model;

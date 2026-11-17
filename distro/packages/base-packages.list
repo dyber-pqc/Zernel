@@ -19,6 +19,8 @@ iproute2
 rdma-core
 infiniband-diags
 openssh-server
+# zernel run --on: copies a folder to a machine, sending only what changed
+rsync
 
 # Python ML stack
 python3

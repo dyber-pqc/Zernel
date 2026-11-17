@@ -170,6 +170,35 @@ Keyboard shortcuts:
 - `q` / `Esc`: quit
 - `r`: reset
 
+### `zernel run --on <machine> <script> [args...]`
+
+The same, on a machine of your SSH settings: the folder is copied there,
+the script runs there, and the run is recorded here with what it printed,
+its metrics and what it used of that machine. `zernel run --attach <id>`
+follows a run on a machine again after zernel let go of it.
+
+```bash
+zernel run --on gpu train.py --epochs 10
+zernel run --on gpu --python ~/venvs/train/bin/python train.py
+zernel run --attach exp-20261117-100000-abcd1234
+```
+
+The options of zernel come before the script; what follows it is the
+script's. See [remote-machines.md](remote-machines.md).
+
+### `zernel machine`
+
+The machines of `~/.ssh/config`, for `zernel run --on`.
+
+| Command | What it does |
+|---|---|
+| `zernel machine list [--json]` | The machines, with what the last check found |
+| `zernel machine add <name> --host <host> [--user] [--port] [--identity] [--jump]` | Adds a machine to `~/.ssh/config` |
+| `zernel machine host-key <name>` | Shows the host key the machine offers, without logging in or trusting it |
+| `zernel machine trust <name> --fingerprint SHA256:...` | Trusts that key, once its fingerprint is checked with whoever runs the machine |
+| `zernel machine check <name> [--json]` | Logs in and looks: the key exchange, Python, rsync, GPUs |
+| `zernel machine set <name> --python <command or path>` | The Python runs there start with |
+
 ### `zernel exp list`
 
 List all tracked experiments, the newest first, each with its tags.
@@ -257,6 +286,16 @@ touched. An id that is not in the store is an error.
 
 ```bash
 zernel exp delete exp-20260330-142315-a1b2c3d4
+```
+
+### `zernel exp fetch <id> <path>`
+
+Bring a file that a run on a machine wrote there to the same place in the
+folder the run was started from here (or under `--to <folder>`). Only paths
+inside the run's folder are fetched.
+
+```bash
+zernel exp fetch exp-20261117-100000-abcd1234 models/model.pt
 ```
 
 ### `zernel model save <path>`

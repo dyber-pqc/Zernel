@@ -22,7 +22,7 @@ const DRAIN_GRACE: Duration = Duration::from_secs(5);
 /// The record is brought up to date this often while the script prints.
 const RECORD_EVERY: Duration = Duration::from_secs(1);
 /// Exit code of a run stopped by Ctrl+C, as shells report it.
-const EXIT_INTERRUPTED: i32 = 130;
+pub(crate) const EXIT_INTERRUPTED: i32 = 130;
 
 /// Run a training script with automatic telemetry and experiment tracking.
 pub async fn run(script: &str, args: &[String]) -> Result<()> {
@@ -291,10 +291,10 @@ pub async fn run(script: &str, args: &[String]) -> Result<()> {
 }
 
 /// The log of a run, written by the readers of both of its streams.
-type Log = Arc<Mutex<Option<std::fs::File>>>;
+pub(crate) type Log = Arc<Mutex<Option<std::fs::File>>>;
 
 /// Adds a line to the log. A log that cannot be written is gone without.
-fn keep(log: &Log, line: &str) {
+pub(crate) fn keep(log: &Log, line: &str) {
     if let Ok(mut file) = log.lock() {
         if let Some(file) = file.as_mut() {
             let _ = writeln!(file, "{line}");
@@ -307,7 +307,7 @@ fn keep(log: &Log, line: &str) {
 /// run ended well when it did not, and the history (`series`) says when it
 /// stopped being one. JSON cannot hold those values either, and one in the
 /// record would make all of its metrics unreadable.
-fn numbers_only(latest: &HashMap<String, f64>) -> HashMap<String, f64> {
+pub(crate) fn numbers_only(latest: &HashMap<String, f64>) -> HashMap<String, f64> {
     latest
         .iter()
         .filter(|(_, value)| value.is_finite())
@@ -338,7 +338,7 @@ async fn next_line<R: AsyncRead + Unpin>(reader: &mut BufReader<R>) -> Option<St
 /// Reports when zernel is asked to stop: Ctrl+C, a closed terminal, or a
 /// signal from another program. Listening for these also keeps them from
 /// ending zernel before it has finished the record of the run.
-fn stop_requests() -> Result<watch::Receiver<Option<&'static str>>> {
+pub(crate) fn stop_requests() -> Result<watch::Receiver<Option<&'static str>>> {
     let (tx, rx) = watch::channel(None);
 
     #[cfg(unix)]

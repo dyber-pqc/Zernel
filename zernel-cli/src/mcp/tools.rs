@@ -925,6 +925,10 @@ fn worth_a_look(state: report::State, tracks: &BTreeMap<String, Track>) -> Vec<S
                 .into(),
         ),
         report::State::Interrupted => lines.push("It was interrupted before it ended.".into()),
+        report::State::Unfollowed => lines.push(
+            "It runs on another machine and nobody is following it now: where it stands there is not known here."
+                .into(),
+        ),
         _ => {}
     }
     for (name, track) in ordered(tracks) {
@@ -1193,7 +1197,7 @@ fn seconds(t: f64) -> String {
     }
 }
 
-fn size_text(bytes: u64) -> String {
+pub(crate) fn size_text(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["bytes", "KB", "MB", "GB", "TB"];
     let mut size = bytes as f64;
     let mut unit = 0;

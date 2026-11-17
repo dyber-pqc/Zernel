@@ -9,6 +9,8 @@
 use super::series::{self, Point};
 use super::store::{Experiment, ExperimentStatus};
 use super::{context, notes, outputs, process, usage};
+use crate::remote::kex;
+use crate::remote::run as remote_run;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -35,6 +37,9 @@ pub enum State {
     Failed,
     Interrupted,
     Queued,
+    /// A run on a machine whose follower here is gone. It may well go on
+    /// there: `zernel run --attach` finds out.
+    Unfollowed,
 }
 
 impl State {
@@ -56,6 +61,7 @@ impl State {
             State::Failed => "Failed",
             State::Interrupted => "Interrupted",
             State::Queued => "Queued",
+            State::Unfollowed => "Not followed",
         }
     }
 }
@@ -69,7 +75,41 @@ impl std::fmt::Display for State {
 /// The state of a run whose folder is `dir`.
 pub fn state(exp: &Experiment, dir: &Path) -> State {
     let running = exp.status == ExperimentStatus::Running && process::alive(dir);
+    if exp.status == ExperimentStatus::Running
+        && !running
+        && dir.join(remote_run::FILE_NAME).is_file()
+    {
+        return State::Unfollowed;
+    }
     State::of(&exp.status, running)
+}
+
+/// The machine a run ran on.
+#[derive(Debug, Serialize)]
+pub struct RunMachine {
+    /// Its name in ~/.ssh/config.
+    pub name: String,
+    pub address: String,
+    /// The copy of the folder there, which the run's files are in.
+    pub folder: String,
+    /// The key exchange of the connection the run started over.
+    pub kex: Option<String>,
+    pub kex_label: Option<String>,
+    pub post_quantum: Option<bool>,
+}
+
+impl RunMachine {
+    pub fn read(dir: &Path) -> Option<Self> {
+        let remote = remote_run::read(dir)?;
+        Some(Self {
+            kex_label: remote.kex.as_deref().map(kex::describe),
+            post_quantum: remote.kex.as_deref().map(kex::post_quantum),
+            kex: remote.kex,
+            name: remote.machine,
+            address: remote.address,
+            folder: remote.folder,
+        })
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -93,12 +133,15 @@ pub struct Run {
     /// What the run used of the machine, in means and peaks. Nothing for
     /// a run that was not looked at: see `usage`.
     pub usage: Option<usage::Summary>,
+    /// The machine it ran on, for a run that ran on one over SSH.
+    pub machine: Option<RunMachine>,
 }
 
 impl Run {
     pub fn new(exp: &Experiment, dir: &Path) -> Self {
         let said = notes::read(dir);
         Self {
+            machine: RunMachine::read(dir),
             note: said.note,
             tags: said.tags,
             usage: usage::read_summary(dir),
@@ -159,10 +202,25 @@ impl ShowReport {
         let log = dir.join("output.log");
         let history = series::read(dir);
         let context = context::read(dir);
+        // The files of a run on a machine stay there. Which of them have a
+        // copy in the folder here is looked up each time.
+        let folder = context.as_ref().and_then(|c| c.folder());
+        let outputs = outputs::read(dir).map(|mut listed| {
+            if listed.machine.is_some() {
+                for file in &mut listed.files {
+                    file.here = Some(
+                        folder
+                            .as_ref()
+                            .is_some_and(|folder| folder.join(&file.path).is_file()),
+                    );
+                }
+            }
+            listed
+        });
         Self {
             cwd: context.as_ref().and_then(|c| c.cwd.clone()),
             script_sha256: context.and_then(|c| c.script_sha256),
-            outputs: outputs::read(dir),
+            outputs,
             usage_series: usage::thin(usage::read(dir), max_points),
             schema: SCHEMA,
             run: Run::new(exp, dir),

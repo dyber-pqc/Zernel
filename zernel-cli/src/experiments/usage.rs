@@ -253,6 +253,12 @@ fn parse_stat(text: &str) -> Option<Process> {
     })
 }
 
+/// Processor ticks and resident pages of the process whose /proc stat line
+/// this is. For the looks at a machine over SSH, whose /proc is not here.
+pub fn ticks_and_pages(stat: &str) -> Option<(u64, u64)> {
+    parse_stat(stat).map(|process| (process.ticks, process.pages))
+}
+
 /// A process and everything it started that is still there.
 #[derive(Debug, PartialEq, Eq)]
 struct Tree {
@@ -308,7 +314,7 @@ fn tree(proc_root: &Path, root: u32) -> Option<Tree> {
 /// Processor use between two looks, in percent of one core. Nothing when
 /// the count went down: a process of the run ended and took its count
 /// with it, and what is left says nothing about the time between.
-fn cpu_percent(before: u64, now: u64, seconds: f64, ticks_per_second: f64) -> Option<f64> {
+pub fn cpu_percent(before: u64, now: u64, seconds: f64, ticks_per_second: f64) -> Option<f64> {
     if now < before || seconds <= 0.0 || ticks_per_second <= 0.0 {
         return None;
     }
@@ -433,7 +439,7 @@ impl Sampler {
         }
     }
 
-    async fn look(&mut self, t: f64) -> Option<Sample> {
+    async fn look_here(&mut self, t: f64) -> Option<Sample> {
         let mut sample = Sample {
             t,
             cpu: None,
@@ -494,6 +500,20 @@ impl Sampler {
     }
 }
 
+/// Whatever takes the looks: this machine's /proc, or a machine over SSH
+/// (crate::remote::run).
+pub trait Looker: Send + 'static {
+    /// A look at the run, `t` seconds after it started. Nothing when
+    /// nothing could be read.
+    fn look(&mut self, t: f64) -> impl std::future::Future<Output = Option<Sample>> + Send;
+}
+
+impl Looker for Sampler {
+    async fn look(&mut self, t: f64) -> Option<Sample> {
+        self.look_here(t).await
+    }
+}
+
 /// Looks at the run whose script has the process id `root` until `stop`
 /// says the script has ended, writing each look to `dir` and the summary
 /// at the end. Returns that summary. A record that cannot be written is
@@ -502,10 +522,24 @@ pub async fn record(
     root: u32,
     dir: PathBuf,
     started: Instant,
+    stop: watch::Receiver<bool>,
+) -> Option<Summary> {
+    record_with(Sampler::new(root), dir, started, stop).await
+}
+
+/// As `record`, with looks taken by `looker`. Looks already in `dir`, from
+/// an earlier follower of the same run, count in the summary, and new ones
+/// are added after them.
+pub async fn record_with<L: Looker>(
+    mut looker: L,
+    dir: PathBuf,
+    started: Instant,
     mut stop: watch::Receiver<bool>,
 ) -> Option<Summary> {
-    let mut sampler = Sampler::new(root);
     let mut totals = Totals::default();
+    for sample in read(&dir) {
+        totals.add(&sample);
+    }
     let mut file: Option<std::fs::File> = None;
     let mut wait = FIRST_AFTER;
     loop {
@@ -516,10 +550,14 @@ pub async fn record(
         if *stop.borrow() {
             break;
         }
-        if let Some(sample) = sampler.look(started.elapsed().as_secs_f64()).await {
+        if let Some(sample) = looker.look(started.elapsed().as_secs_f64()).await {
             totals.add(&sample);
             if file.is_none() {
-                file = std::fs::File::create(dir.join(SAMPLES_FILE)).ok();
+                file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(dir.join(SAMPLES_FILE))
+                    .ok();
             }
             if let (Some(file), Ok(line)) = (file.as_mut(), serde_json::to_string(&sample)) {
                 // One write per line, so a reader never sees half of one.

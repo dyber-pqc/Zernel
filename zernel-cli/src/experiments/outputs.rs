@@ -57,6 +57,10 @@ pub struct Output {
     pub written_at: String,
     /// True when the name of the file ends as model weights do.
     pub checkpoint: bool,
+    /// For a file a run wrote on a machine: whether a copy is in the
+    /// folder here. Worked out when the list is shown, never kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub here: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -65,6 +69,31 @@ pub struct Outputs {
     /// True when a bound was reached and files may be missing here.
     pub truncated: bool,
     pub files: Vec<Output>,
+    /// The machine the files are on, for a run that ran on one: they stay
+    /// there until fetched. Nothing for a run on this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+}
+
+/// A list of files in the order they are shown, cut to the most that are
+/// kept: what looks like weights first, the largest first among those.
+pub fn listed(mut files: Vec<Output>, mut truncated: bool, machine: Option<String>) -> Outputs {
+    files.sort_by(|a, b| {
+        b.checkpoint
+            .cmp(&a.checkpoint)
+            .then(b.size_bytes.cmp(&a.size_bytes))
+            .then(a.path.cmp(&b.path))
+    });
+    if files.len() > MAX_FILES {
+        files.truncate(MAX_FILES);
+        truncated = true;
+    }
+    Outputs {
+        schema: 1,
+        truncated,
+        files,
+        machine,
+    }
 }
 
 /// True for a name that ends as model weights do.
@@ -160,6 +189,7 @@ impl Walk {
                     size_bytes: meta.len(),
                     written_at: written.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
                     checkpoint: looks_like_checkpoint(&name),
+                    here: None,
                 });
             }
         }
@@ -178,23 +208,8 @@ pub fn collect(cwd: &Path, started: SystemTime, ended: SystemTime) -> Outputs {
         files: Vec::new(),
     };
     walk.folder(cwd, cwd, 0);
-    // What looks like weights first, the largest first among those: when
-    // the list has to be cut, the checkpoints are what is kept.
-    walk.files.sort_by(|a, b| {
-        b.checkpoint
-            .cmp(&a.checkpoint)
-            .then(b.size_bytes.cmp(&a.size_bytes))
-            .then(a.path.cmp(&b.path))
-    });
-    if walk.files.len() > MAX_FILES {
-        walk.files.truncate(MAX_FILES);
-        walk.truncated = true;
-    }
-    Outputs {
-        schema: 1,
-        truncated: walk.truncated,
-        files: walk.files,
-    }
+    // When the list has to be cut, the checkpoints are what is kept.
+    listed(walk.files, walk.truncated, None)
 }
 
 pub fn write(dir: &Path, outputs: &Outputs) -> std::io::Result<()> {
@@ -332,7 +347,9 @@ mod tests {
                 size_bytes: 5632,
                 written_at: "2026-11-12T05:21:26Z".into(),
                 checkpoint: true,
+                here: None,
             }],
+            machine: None,
         };
         write(tmp.path(), &outputs).unwrap();
         assert_eq!(read(tmp.path()), Some(outputs));
