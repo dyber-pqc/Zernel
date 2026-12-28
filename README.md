@@ -26,15 +26,20 @@ and serve models. It boots to a KDE Plasma 6 desktop with Zernel's own look,
 and adds what a general-purpose distribution leaves you to put together:
 
 - **Zernel ML Studio**, a code editor that records every training run, charts
-  its metrics while it runs, compares runs and reads your datasets.
+  its metrics while it runs, compares runs, reads your datasets, signs your
+  models, and lets a local model answer questions about your runs.
 - **Run tracking from the terminal**: `zernel run train.py` records what the
   script prints, its settings, what it used of the machine and the files it
   wrote, with no change to the script.
 - **A CPU scheduling policy for training runs**, loaded into the kernel
   through sched_ext, that gives runs the CPU first when the machine is busy.
 - **Post-quantum cryptography you can use today**: ML-DSA signatures and
-  ML-KEM encryption for files and models, a Quantum Readiness Center that
-  scans the machine, and OpenSSH key exchange with ML-KEM.
+  ML-KEM encryption for files and models, and OpenSSH key exchange with
+  ML-KEM.
+- **A Quantum Readiness Center** that scans the machine's SSH, TLS, keys,
+  certificates, models and packages, scores how ready it is, and applies
+  the fixes that exist today, each shown before it is made and each with
+  a way back.
 - **Runs on other machines over SSH**, recorded here, with host keys checked
   by fingerprint.
 - **Closed to the network by default**: a firewall that lets in SSH only,
@@ -60,40 +65,108 @@ access to [iso.dyber.org](https://iso.dyber.org) and
   <img src="docs/images/ml-studio-run-page.png" alt="A run in Zernel ML Studio: its settings, buttons and the loss and accuracy charts" width="900">
 </p>
 
-ML Studio is the editor of the VSCodium project with Zernel's extension and
-look. Open it from the launcher by searching for **ML Studio**.
+ML Studio is the code editor for people who train and serve models. It is
+the editor of the VSCodium project with Zernel's extension, Zernel's own
+name and picture, and two themes of its own: Zernel Emerald (light) and
+Zernel Obsidian (dark), which follow the desktop. Open it from the launcher
+by searching for **ML Studio**. Run, Runs, Datasets, Talk to a Model and ML
+Tools are buttons along the status bar, and every action is also in the
+Command Palette (F1) under "Zernel".
 
-- **Runs.** Run a script as an experiment from the editor or with
-  `zernel run`. The page of a run charts each metric over the run, shows its
-  settings, the memory and processor it used, the files it wrote, your tags
-  and a note of your own.
-- **Runs table.** Every run side by side, to order by any result or setting,
-  to filter, and to compare two.
-- **Datasets.** CSV, TSV, JSON Lines and Parquet files are summarised
-  column by column, and their rows shown 100 at a time.
-- **Talk to a model.** A conversation with a model that Ollama, vLLM,
-  llama.cpp or LM Studio serves. The model may look up your runs, metrics,
-  logs, saved models and data files (and only read them); everything it
-  looked up is listed above its reply so that the reply can be checked.
-  **Ask a Model About This Run** writes the question for you.
-- **Models you can vouch for.** **Save a Model** keeps a checkpoint with the
-  run that wrote it (script and its SHA-256, settings, results) and signs the
-  files and that account together with ML-DSA. The page of a model checks
-  the signature and names any file that changed since.
-- **Machines.** Runs on other machines over SSH, from the **Machines** list.
-- **Setup from inside.** **New ML Project** makes a folder with a training
-  script that runs as it is. **ML Tools** installs PyTorch, JAX, TensorFlow,
-  Transformers, scikit-learn, Ollama and others for your user, without
-  administrator rights.
+Everything ML Studio shows comes from the `zernel` command line. Your
+runs, data and models stay on this machine, there is no account to make,
+and nothing about them is sent anywhere unless you talk to a model server
+on another machine.
+
+### Runs, charts and comparisons
+
+Run the open script as an experiment, or start it with `zernel run` in a
+terminal: either way the run appears in the **Runs** list beside the code.
+The page of a run charts each metric over the run as it goes, and shows its
+settings, its last values, the memory and processor it used (sampled every
+few seconds), the files it wrote (with **Save as a Model** on a
+checkpoint), your tags and a note of your own.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/ml-studio-runs-table.png" alt="The runs table"><br><sub><b>Runs table.</b> Every run side by side, to order by any result or setting, filter by name, tag, note, state or setting, and pick the columns.</sub></td>
+<td width="50%"><img src="docs/images/ml-studio-compare.png" alt="Two runs compared"><br><sub><b>Compare.</b> Tick two runs: their metrics on the same charts, and how each last value changed from one to the other.</sub></td>
+</tr>
+</table>
+
+### Datasets
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/ml-studio-dataset.png" alt="The summary of a CSV file"><br><sub><b>Summary.</b> Format, rows, columns, size and copies of rows; for each column its kind, what is missing and its range; how often each value of a column with few values appears; and what is worth a look, such as a column that is mostly empty.</sub></td>
+<td width="50%"><img src="docs/images/ml-studio-dataset-rows.png" alt="The rows of a CSV file"><br><sub><b>Rows.</b> The rows as they are in the file, 100 at a time, with a way to go to any row.</sub></td>
+</tr>
+</table>
+
+CSV, TSV, JSON Lines and Parquet files (as pandas, pyarrow and polars write
+them) are read without any Python tools installed. A `.parquet` file opens
+in this page from the file list. The same from a terminal:
+`zernel data profile` and `zernel data rows`.
+
+### Talk to a model about your runs
 
 <p align="center">
-  <img src="docs/images/ml-studio-runs-table.png" alt="The runs table in Zernel ML Studio" width="900">
+  <img src="docs/images/ml-studio-chat.png" alt="A conversation with qwen2.5:3b served by Ollama on this machine, which looked up the runs before it answered" width="900">
 </p>
 
+**Talk to a Model** opens a conversation with a model that a model server
+offers: Ollama, vLLM, llama.cpp and LM Studio on this machine are found by
+themselves, and a server elsewhere can be added with its address and key.
+With the switch on, the model may look up what zernel recorded here: the
+runs, how each metric went, their logs and settings, the saved models and
+the data files of the open folder. Every lookup is listed above the reply,
+the ones that failed too, and each opens to show exactly what the model was
+given, so the reply can be checked against it.
+
+The tools only read. For a server that is not on this machine the switch
+starts off, because what the tools return would be sent there. **Ask a
+Model About This Run**, on any run, writes the question for you. The
+screenshot is qwen2.5:3b served by Ollama on the processor of a virtual
+machine, and its answer is right. Small models get the numbers right more
+often than the reasons, so check what they say against what they looked up.
+
+Other assistants can use the same tools: `zernel mcp` is a Model Context
+Protocol server on standard input and output.
+
+### Models you can vouch for
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/ml-studio-model.png" alt="The page of a saved model with its ML-DSA signature checked"><br><sub><b>A saved model.</b> Checked when the page opens: signed and unchanged, or which file changed. Below: the key, ML-DSA-65, and where the model came from as the signer states it.</sub></td>
+<td width="50%"><img src="docs/images/ml-studio-ml-tools.png" alt="The ML Tools page"><br><sub><b>ML Tools.</b> An Install button for each tool <code>zernel install</code> knows, the build for this machine (CPU or CUDA) chosen by what it reports.</sub></td>
+</tr>
+</table>
+
+**Save a Model** keeps a checkpoint together with the run that wrote it:
+the script and its SHA-256, the settings and the results. Where you have a
+key (`zernel pqc keygen`), the files and that account are signed together
+with ML-DSA, so the account cannot be swapped without the signature
+failing. A signature shows that these are the files and the account the
+holder of the key signed; it does not show that the account is true. The
+same from a terminal: `zernel model save`, `zernel model sign` and
+`zernel model verify`.
+
+### Setting up, and other machines
+
+- **New ML Project** makes a folder with a training script that runs as it
+  is, and asks for the arguments to run it with.
+- **ML Tools** installs PyTorch, JAX, TensorFlow, Transformers, PEFT,
+  scikit-learn, pandas, Jupyter and others for your user, without
+  administrator rights. **Install Ollama on This Machine** and **Fetch a
+  Model for Ollama** set up a model to talk to.
+- Python files and notebooks run with those tools: choose the `ml-env`
+  kernel in a notebook.
+- **Machines** lists the hosts of your SSH settings. **Run the Open File on
+  This Machine** runs a script there and records the run here (see
+  [Runs on other machines](#runs-on-other-machines)).
+
 ML Studio is not an AI coding assistant: its conversations look at runs,
-models and data, not at your code. The chat has been tried with small Qwen
-2.5 models served by Ollama on a processor; small models get the numbers
-right more often than the reasons. Details: [docs/ml-studio.md](docs/ml-studio.md).
+models and data, not at your code. Details: [docs/ml-studio.md](docs/ml-studio.md).
 
 ---
 
@@ -169,19 +242,9 @@ zernel model sign classifier:v1          # a saved model and the account of the 
 Keys and signatures are standard files, so anyone can check a signature
 with the plain `openssl` command and the signer's public key.
 
-### Quantum Readiness Center
-
-<p align="center">
-  <img src="docs/images/readiness-center.png" alt="The Quantum Readiness Center dashboard" width="900">
-</p>
-
-The Readiness Center scans this machine's SSH, TLS, certificates, keys and
-package signatures for cryptography that a quantum computer could break,
-scores it, and offers the fixes Zernel can make today: two for SSH (key
-exchange with ML-KEM for the server and the client), each with a way back.
-The same from a terminal: `zernel pqc scan`, `zernel pqc fixes`,
-`zernel pqc fix` and `zernel pqc revert`. What it checks and what it cannot
-see: [docs/pqc-readiness.md](docs/pqc-readiness.md).
+The [Quantum Readiness Center](#quantum-readiness-center), below, scans the
+whole machine for cryptography a quantum computer could break and offers
+the fixes Zernel can make today.
 
 ### What is post-quantum and what is not
 
@@ -195,6 +258,110 @@ see: [docs/pqc-readiness.md](docs/pqc-readiness.md).
 - Zernel's encrypted file format has had no outside review, and nothing here
   is FIPS validated. [docs/pqc-audit.md](docs/pqc-audit.md) has the details,
   including what earlier versions of Zernel claimed and could not do.
+
+---
+
+## Quantum Readiness Center
+
+<p align="center">
+  <img src="docs/images/readiness-center.png" alt="The Quantum Readiness Center dashboard: next steps, the readiness score and a tile for each area" width="900">
+</p>
+
+The Quantum Readiness Center answers one question for the machine it runs
+on: what here could a large quantum computer break, and what can be done
+about it today? Open it from the launcher by searching for **Readiness**.
+It is laid out like a server management console:
+
+- **Dashboard**: what to do next as numbered steps, the readiness score,
+  the one thing that needs attention, and a tile for each area with the
+  state of every finding in it.
+- **All Findings**, and a page for each area: a table with a filter, and
+  for the selected finding what was measured, what to do, and its fix.
+- **Keys and Certificates**: every public key and certificate the scan
+  found, with its algorithm and where it is. Private keys are never read.
+- **Changes**: every fix applied or taken out, who asked, and the score of
+  each scan.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/readiness-findings.png" alt="All findings"><br><sub><b>All Findings.</b> Each finding with its state, its area, what is at stake (secrecy of traffic, integrity of files, proof of identity) and whether a fix exists or it waits on other software.</sub></td>
+<td width="50%"><img src="docs/images/readiness-finding-and-fix.png" alt="A finding with what was measured and its fix"><br><sub><b>A finding.</b> What was measured, as the program itself reports it (here the key exchanges <code>ssh -G</code> lists), what to do, and the fix, with the same command for a terminal.</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/readiness-confirm-fix.png" alt="The confirmation before a fix"><br><sub><b>Before a fix.</b> What it changes, what may stop working and how to take it out again, before anything happens. Then an administrator's password is asked for.</sub></td>
+<td width="50%"><img src="docs/images/readiness-changes.png" alt="The Changes page"><br><sub><b>Changes.</b> The fix and who asked for it, and the score of each scan: signing a model and the SSH client fix took this machine from 33 to 53.</sub></td>
+</tr>
+</table>
+
+### What it checks
+
+| Area | What is looked at | Protected when |
+|---|---|---|
+| SSH key exchange | What `sshd -T` accepts and `ssh -G` offers | Only hybrid post-quantum key exchange (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`) |
+| TLS | The OpenSSL version and its configuration; nginx where it serves TLS | OpenSSL 3.5 or later, and nothing limits it to classical groups, so `X25519MLKEM768` is offered first |
+| WireGuard | Each peer in `/etc/wireguard` | Every peer has a preshared key |
+| Saved models | Each model saved with `zernel model save` | It has an ML-DSA signature |
+| Certificates | `/etc/ssl`, nginx, Apache, Let's Encrypt, local CAs, `/etc/zernel` | They use ML-DSA keys |
+| SSH host and user keys, packages | The keys in use; how packages are verified | Not possible yet: OpenSSH has no post-quantum keys and packages are signed with OpenPGP |
+
+Each finding is **PQC** (post-quantum only), **Hybrid PQC** (post-quantum
+and classical together), **Quantum-vulnerable** (RSA or elliptic curves
+alone: fine today, breakable by a large quantum computer), **Weak today**
+(DSA, RSA under 2048 bits) or **Not determined**, with the reason. A finding
+appears only where there is something to look at.
+
+### The score
+
+Each finding is weighted by what an attacker gains from breaking it: 3 for
+the secrecy of traffic, which can be recorded today and decrypted later; 2
+for the integrity of stored files such as models and packages; 1 for proof
+of identity, which is only at risk from the day a quantum computer exists.
+The score is the weight of what is protected as a share of the whole, from
+0 to 100. Findings that wait on other software still count against it, and
+the dashboard says how many points are waiting.
+
+### The fixes
+
+| Fix | What it does | Taken out with |
+|---|---|---|
+| SSH server | Accept only hybrid post-quantum key exchange: one file in `/etc/ssh/sshd_config.d` | `sudo zernel pqc revert ssh-server-pq-kex` |
+| SSH client | Offer only hybrid post-quantum key exchange: one file in `/etc/ssh/ssh_config.d` | `sudo zernel pqc revert ssh-client-pq-kex` |
+| Sign models | An ML-DSA signature beside each unsigned saved model | `zernel pqc sign-models --remove` |
+
+A fix writes one file of its own and edits nothing else. It checks the
+result by reading the settings back from the program (`sshd -T`, `ssh -G`),
+reloads the SSH server without closing open sessions, and takes its file
+out again if any step fails. Clients older than OpenSSH 9.0 cannot log in
+to a server with the server fix, and the confirmation says so.
+
+On an installed system every fix asks for an administrator's password; the
+live session lets its own user through. Every fix applied or taken out, and
+every attempt that failed, is recorded with the time and who asked.
+
+The same from a terminal:
+
+```bash
+zernel pqc scan                          # scan now and show the report
+zernel pqc report                        # the newest report, without scanning
+zernel pqc inventory                     # the keys and certificates found
+zernel pqc fixes                         # the fixes, what each changes and what may stop working
+sudo zernel pqc fix ssh-client-pq-kex
+sudo zernel pqc revert ssh-client-pq-kex
+zernel pqc history                       # past scores and changes
+```
+
+### What it is not
+
+The scan reports what it measured on this machine; it does not probe the
+network or other hosts, and it cannot see what the other end of a
+connection accepts, programs with their own TLS code (browsers, Go and Java
+programs), disk encryption or hardware tokens. A score of 100 is not a
+certification: the CNSA 2.0 dates on the dashboard are shown for reference,
+and the console does not assess compliance with them or with any standard.
+
+Under the console is `zernel-pqcd`, a service on the system bus that does
+the scanning and the fixes; the console only draws what it reports, and
+other programs can ask it too. Details: [docs/pqc-readiness.md](docs/pqc-readiness.md).
 
 ---
 
