@@ -19,12 +19,35 @@ See [scheduler.md](scheduler.md).
 
 Currently configured via command-line flags and environment variables:
 
-| Setting | Default | Description |
-|---------|---------|-------------|
-| Prometheus port | 9091 | `--metrics-port` (planned) |
-| WebSocket port | 9092 | `--ws-port` (planned) |
-| Push interval | 1000ms | `--push-interval` (planned) |
-| Simulate mode | false | `--simulate` |
+| Setting | Default | Flag | Environment |
+|---------|---------|------|-------------|
+| Address to listen on | 127.0.0.1 | `--listen` | `ZERNEL_LISTEN` |
+| Token file | none | `--token-file` | `ZERNEL_TOKEN_FILE` |
+| Prometheus port | 9091 | `--metrics-port` | `ZERNEL_METRICS_PORT` |
+| WebSocket port | 9092 | `--ws-port` | `ZERNEL_WS_PORT` |
+| Push interval | 1000 ms | `--push-interval-ms` | `ZERNEL_PUSH_INTERVAL_MS` |
+| Simulate mode | off | `--simulate` | |
+
+zerneld answers only this machine unless it is told otherwise, and programs
+on this machine (ML Studio, `zernel watch`, `zernel doctor`, the
+dashboard) need nothing more. To let other machines read the figures,
+listen on another address with a token:
+
+```bash
+sudo install -m 600 /dev/null /etc/zernel/zerneld.token
+openssl rand -hex 24 | sudo tee /etc/zernel/zerneld.token > /dev/null
+sudo systemctl edit zerneld    # add, under [Service]:
+#   Environment=ZERNEL_LISTEN=0.0.0.0
+#   Environment=ZERNEL_TOKEN_FILE=/etc/zernel/zerneld.token
+sudo zernel secure firewall allow 9091/tcp --from 10.0.0.0/8
+```
+
+zerneld refuses to start on an address other than 127.0.0.1 or ::1
+without a token, and refuses a token file that other users can read or a
+token shorter than 24 characters. Other machines then present the token as
+`Authorization: Bearer <token>` (Prometheus: `authorization: { credentials_file: ... }`)
+or as `?token=<token>`; without it they get 401. `/health` answers
+everyone who can reach the port and says only that zerneld is up.
 
 ## CLI Configuration
 

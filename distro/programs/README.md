@@ -16,9 +16,11 @@ builds the packages from that (`distro/scripts/build-deb.sh`).
 | Package | Program | With it |
 |---|---|---|
 | zernel-cli | `zernel` | |
-| zerneld | `zerneld` (crate zernel-ebpf) | its service, started at boot |
+| zerneld | `zerneld` (crate zernel-ebpf) | its service, started at boot, answering this machine only (127.0.0.1); other machines need a token (`docs/configuration.md`) |
 | zernel-scheduler | `zernel-scheduler` | its service and Zernel's layers (`/usr/share/zernel/scheduler/layers.json`); not enabled, `zernel sched on` switches it on |
 | zernel-scx-layered | `scx_layered`, from the sched-ext project (GPL-2.0), in `/usr/libexec/zernel` | the licences of the crates in it; built by `distro/scripts/build-scx.sh`, whose source archive goes beside the ISO |
 | zernel-pqcd | `zernel-pqcd` | its service, its D-Bus name and the polkit actions; started over D-Bus when asked |
-| zernel-dashboard | `zernel-dashboard` | its service, not enabled |
+| zernel-dashboard | `zernel-dashboard` | its service, not enabled; it answers this machine only and has no sign-in |
+| zernel-firewall | `zernel-firewall`, a shell script, in `/usr/lib/zernel-firewall` | its service, started at boot: nftables, inbound only SSH and what `zernel secure firewall allow` lets in (`docs/hardening.md`) |
+| zernel-auto-updates | none | apt settings: look for updates every day and install security updates with unattended-upgrades |
 | zernel-readiness-center | `zernel-readiness-center` | its launcher; desktop images only |

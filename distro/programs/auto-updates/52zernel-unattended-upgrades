@@ -1,0 +1,6 @@
+// Zernel's own security updates, in the suite of Zernel's repository that
+// carries the label Zernel-Security. The base system's security updates are
+// already named in 50unattended-upgrades.
+Unattended-Upgrade::Origins-Pattern {
+        "origin=Zernel,label=Zernel-Security";
+};

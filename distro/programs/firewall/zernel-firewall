@@ -1,0 +1,73 @@
+#!/bin/sh
+# Zernel's firewall: inbound connections only for SSH and what is allowed.
+# Copyright (C) 2026 Dyber, Inc.
+#
+# Run by zernel-firewall.service. The rules live in a table of their own,
+# "inet zernel", so rules that other programs add (Docker, k3s, a person's
+# own nftables.conf) are left alone. Its input chain drops what it does not
+# accept: replies to this machine's own connections, loopback, ICMP, the
+# DHCP client, SSH, and one rule per line of each file in
+# /etc/zernel/firewall.d/*.rules, which `zernel secure firewall allow`
+# writes. A file whose rules do not load keeps the rules in force on a
+# reload, and on a start leaves the firewall with the built-in rules only.
+#
+# Usage: zernel-firewall start|reload|stop|show
+set -eu
+
+RULES_DIR=/etc/zernel/firewall.d
+RUNFILE=/run/zernel-firewall.nft
+
+ruleset() {
+    # $1: "all" for the built-in rules and the allowed ones, "base" for the
+    # built-in rules only.
+    echo "table inet zernel"
+    echo "delete table inet zernel"
+    echo "table inet zernel {"
+    echo "    chain input {"
+    echo "        type filter hook input priority filter; policy drop;"
+    echo "        ct state established,related accept"
+    echo "        ct state invalid drop"
+    echo "        iif lo accept"
+    echo "        meta l4proto { icmp, ipv6-icmp } accept"
+    echo "        udp dport 68 accept comment \"DHCP client\""
+    echo "        udp dport 546 accept comment \"DHCPv6 client\""
+    echo "        tcp dport 22 accept comment \"SSH\""
+    if [ "$1" = all ]; then
+        for file in "$RULES_DIR"/*.rules; do
+            [ -f "$file" ] || continue
+            grep -v -E '^[[:space:]]*(#|$)' "$file" | sed 's/^/        /' || true
+        done
+    fi
+    echo "    }"
+    echo "}"
+}
+
+load() {
+    ruleset "$1" > "$RUNFILE"
+    nft -c -f "$RUNFILE" && nft -f "$RUNFILE"
+}
+
+case "${1:-}" in
+    start)
+        if ! load all; then
+            echo "zernel-firewall: the rules in $RULES_DIR do not load; only SSH is allowed in." >&2
+            load base
+        fi
+        ;;
+    reload)
+        if ! load all; then
+            echo "zernel-firewall: the rules in $RULES_DIR do not load; the rules in force are kept." >&2
+            exit 1
+        fi
+        ;;
+    stop)
+        nft delete table inet zernel 2> /dev/null || true
+        ;;
+    show)
+        ruleset all
+        ;;
+    *)
+        echo "usage: zernel-firewall start|reload|stop|show" >&2
+        exit 2
+        ;;
+esac

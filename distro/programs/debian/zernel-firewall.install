@@ -1,0 +1,2 @@
+firewall/zernel-firewall          usr/lib/zernel-firewall
+firewall/zernel-firewall.service  usr/lib/systemd/system

@@ -36,6 +36,26 @@ Description: Zernel daemon that reports GPU telemetry
  machine to zernel and ML Studio. Without the NVIDIA driver it reports
  that there is nothing to report.
 
+Package: zernel-auto-updates
+Architecture: all
+Depends: ${misc:Depends}, unattended-upgrades
+Description: Zernel: install security updates by themselves
+ Looks for updates every day and installs the base system's security
+ updates and Zernel's (the suite of Zernel's repository labelled
+ Zernel-Security) with unattended-upgrades. It does not restart the
+ machine.
+
+Package: zernel-firewall
+Architecture: all
+Depends: ${misc:Depends}, nftables
+Description: Zernel firewall: inbound connections only for SSH and what is allowed
+ Drops connections from other machines except SSH, replies to this
+ machine's own connections, ICMP and the DHCP client. Further ports are
+ allowed with `zernel secure firewall allow`, which writes them to
+ /etc/zernel/firewall.d. Its rules are in a table of their own, and rules
+ that other programs add are left alone. Ports that Docker publishes for
+ containers are forwarded past it.
+
 Package: zernel-scheduler
 Architecture: amd64
 Depends: ${shlibs:Depends}, ${misc:Depends}, zernel-scx-layered (= ${binary:Version})

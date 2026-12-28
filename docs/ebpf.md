@@ -154,7 +154,7 @@ ZERNEL_LOG=debug zerneld
 
 ## Grafana Integration
 
-Import the Zernel dashboard from `docs/grafana-dashboard.json` (coming soon) or create a Prometheus data source pointing to `http://zernel-host:9091`.
+Import the Zernel dashboard from `docs/grafana-dashboard.json` (coming soon) or create a Prometheus data source pointing to `http://127.0.0.1:9091` on the same machine. zerneld answers other machines only with a token: see [configuration.md](configuration.md#zerneld-configuration).
 
 ## Alert Configuration
 

@@ -97,8 +97,10 @@ apt install zernel-archive zernel-cli
 Install `zernel-archive` first or together with the others, and keep it:
 it adds the second, post-quantum check of the repository (below). Your
 source and password files stay as you wrote them: the package adds no
-second source and no second password when the machine has them already,
-and it asks nothing while it is installed.
+second source when the machine has one already, never carries or writes a
+password, and asks nothing while it is installed. Versions up to
+0.1.0+20261228T015527Z carried the password in the package; later ones
+delete those old copies from apt's download cache.
 
 Other packages, by what you want:
 
@@ -117,7 +119,7 @@ Not for a system you did not install from a Zernel image:
 |---|---|
 | `zernel-release` | It makes a Debian 13 system into Zernel (os-release, login banners, dpkg vendor). It refuses any other system. Nothing else needs it |
 | `zernel-scheduler` | Zernel's CPU scheduling policy (`docs/scheduler.md`), off until it is switched on with `zernel sched on`. It needs a kernel with sched_ext: Debian 13's own 6.12 kernel has none, and Zernel's images run the kernel from trixie-backports for it. `zernel sched status` says whether this kernel can run it. Not tried outside a Zernel image |
-| `zerneld` | Optional. It reports the GPU memory that `zernel watch` and ML Studio show. On a machine with the NVIDIA driver its service starts at boot and answers on ports 9091 and 9092 of every network interface, without a password: install it only behind a firewall |
+| `zerneld` | Optional. It reports the GPU memory that `zernel watch` and ML Studio show. On a machine with the NVIDIA driver its service starts at boot and answers this machine only, on ports 9091 and 9092 of 127.0.0.1; other machines need a token (`docs/configuration.md`) |
 
 ## The two signatures
 

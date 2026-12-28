@@ -297,9 +297,13 @@ for deb in "$PROGRAM_DEBS"/*.deb; do
         *) cp "$deb" config/packages.chroot/ ;;
     esac
 done
-# Zernel's apt repository, with its password when this build has it.
-ZERNEL_APT_PASSWORD_FILE="${APT_SECRETS:+$APT_SECRETS/apt-password}" \
-    bash "$REPO_ROOT/distro/scripts/build-deb.sh" "$REPO_ROOT/distro/zernel-archive" config/packages.chroot
+# Zernel's apt repository. Its password is not in the package (a .deb stays
+# in apt's download cache, which every user can read): when this build has
+# it, the image gets the login file directly, readable by root only.
+bash "$REPO_ROOT/distro/scripts/build-deb.sh" "$REPO_ROOT/distro/zernel-archive" config/packages.chroot
+if [ -n "$APT_SECRETS" ]; then
+    bash "$REPO_ROOT/distro/scripts/write-apt-login.sh" "$APT_SECRETS/apt-password" config/includes.chroot
+fi
 cp "$REPO_ROOT/distro/iso/hooks/04-zernel-branding.hook.chroot" config/hooks/live/
 chmod +x config/hooks/live/04-zernel-branding.hook.chroot
 
@@ -450,6 +454,38 @@ dpkg-query -W -f '${Version}\n' zernel-cli | grep -q "+${BUILD_ID}\$" || {
     exit 1
 }
 [ -e /etc/apt/auth.conf.d/zernel.conf ] || echo "WARNING: the image has no password for Zernel's repository, so it cannot fetch updates" >&2
+# The password is only in that file, readable by root only, and in no
+# package: a .deb stays in apt's download cache, which every user can read.
+if [ -e /etc/apt/auth.conf.d/zernel.conf ]; then
+    [ "$(stat -c '%a %U' /etc/apt/auth.conf.d/zernel.conf)" = "600 root" ] || {
+        echo "ERROR: the login file of Zernel's repository can be read by other users" >&2
+        exit 1
+    }
+fi
+[ ! -e /usr/share/zernel-archive/zernel.conf ] || {
+    echo "ERROR: the zernel-archive package carries the repository's password" >&2
+    exit 1
+}
+# Hardening: the firewall and the security updates start by themselves, and
+# zerneld answers this machine only.
+for unit in zernel-firewall.service apt-daily.timer apt-daily-upgrade.timer; do
+    systemctl is-enabled --quiet "$unit" || {
+        echo "ERROR: $unit is not enabled" >&2
+        exit 1
+    }
+done
+/usr/lib/zernel-firewall/zernel-firewall show | grep -q 'policy drop' || {
+    echo "ERROR: the Zernel firewall does not drop what it does not allow" >&2
+    exit 1
+}
+[ "$(apt-config dump APT::Periodic::Unattended-Upgrade)" = 'APT::Periodic::Unattended-Upgrade "1";' ] || {
+    echo "ERROR: security updates are not installed by themselves" >&2
+    exit 1
+}
+grep -q '^Environment=ZERNEL_LISTEN=127.0.0.1$' /usr/lib/systemd/system/zerneld.service || {
+    echo "ERROR: zerneld does not listen on this machine only" >&2
+    exit 1
+}
 # Zernel ML Studio, on the images that have the editor: every part is where
 # the editor looks for it, its launcher has taken the place of VSCodium's,
 # and the scripts of the Zernel extension are at least well-formed.

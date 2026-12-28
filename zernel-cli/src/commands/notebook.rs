@@ -44,7 +44,8 @@ pub async fn run(cmd: NotebookCommands) -> Result<()> {
             let mut args = vec![
                 "lab".to_string(),
                 format!("--port={port}"),
-                "--ip=0.0.0.0".into(),
+                // This machine only. From another machine: ssh -L <port>:127.0.0.1:<port> <host>
+                "--ip=127.0.0.1".into(),
             ];
             if no_browser {
                 args.push("--no-browser".into());

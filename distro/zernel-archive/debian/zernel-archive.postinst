@@ -1,30 +1,35 @@
 #!/bin/sh
-# Put Zernel's repository among apt's sources, with its password, unless
-# this machine already has them.
+# Put Zernel's repository among apt's sources, unless this machine already
+# has it.
 #
 # On a Zernel image nothing else names the repository, and this writes
-# /etc/apt/sources.list.d/zernel.sources and, when the package was built
-# with the password, /etc/apt/auth.conf.d/zernel.conf, from the copies in
+# /etc/apt/sources.list.d/zernel.sources from the copy in
 # /usr/share/zernel-archive. On another Debian or Ubuntu system a person
 # has added the repository by hand before installing this package
 # (docs/install-on-debian-ubuntu.md): the source under whatever name and
-# with the key wherever they chose, and the password in whatever form. A
-# second source of the same repository would make apt warn on every
-# update, or stop altogether when the two name different key files
-# ("Conflicting values set for option Signed-By"), so then nothing is
-# written. The ML-DSA check (check-mldsa) finds the repository from either.
+# with the key wherever they chose. A second source of the same repository
+# would make apt warn on every update, or stop altogether when the two
+# name different key files ("Conflicting values set for option
+# Signed-By"), so then nothing is written. The ML-DSA check (check-mldsa)
+# finds the repository from either.
 #
-# Neither file is one of dpkg's configuration files, so a file of the same
-# name that someone wrote before the package came is never asked about,
-# and an install never stops at a question. A later version of this
-# package replaces a file only while it is exactly as an earlier version
-# wrote it.
+# The repository's password is not in this package. A .deb stays in apt's
+# download cache, which every user can read, and versions up to
+# 0.1.0+20261228T015527Z carried the password inside. The image build
+# writes /etc/apt/auth.conf.d/zernel.conf (root only) itself; on another
+# system a person adds it by hand. A login file already there, written by
+# an earlier version of this package or by a person, is left as it is.
+#
+# The source is not one of dpkg's configuration files, so a file of the
+# same name that someone wrote before the package came is never asked
+# about, and an install never stops at a question. A later version of this
+# package replaces it only while it is exactly as an earlier version wrote
+# it.
 set -e
 
 HOST=apt.dyber.org
 STATE=/var/lib/zernel-archive
 SOURCE=/etc/apt/sources.list.d/zernel.sources
-AUTH=/etc/apt/auth.conf.d/zernel.conf
 
 md5() {
     md5sum < "$1" | cut -d' ' -f1
@@ -60,18 +65,6 @@ other_source() {
     return 1
 }
 
-# Another of apt's login files with an entry for Zernel's repository.
-other_auth() {
-    for file in /etc/apt/auth.conf /etc/apt/auth.conf.d/*; do
-        [ -f "$file" ] && [ "$file" != "$AUTH" ] || continue
-        case "$file" in *.dpkg-*|*.zernel-new) continue ;; esac
-        if grep -Eq "(^|[[:space:]])machine[[:space:]]+(https://)?$HOST([:/[:space:]]|\$)" "$file"; then
-            return 0
-        fi
-    done
-    return 1
-}
-
 if [ "$1" = configure ]; then
     if [ -e "$SOURCE" ]; then
         # Somebody's own file is left as it is.
@@ -84,18 +77,10 @@ if [ "$1" = configure ]; then
         put "$SOURCE" 0644
     fi
 
-    # Built without the password, the package has none to put in place.
-    if [ -f /usr/share/zernel-archive/zernel.conf ]; then
-        if [ -e "$AUTH" ]; then
-            if ours "$AUTH"; then
-                put "$AUTH" 0600
-            fi
-        elif other_auth; then
-            echo "zernel-archive: this machine already has a login for $HOST, so none is added."
-        else
-            put "$AUTH" 0600
-        fi
-    fi
+    # Earlier versions of this package carried the repository's password,
+    # and their .deb files in apt's download cache can be read by every
+    # user. Take them out; apt does not need them.
+    rm -f /var/cache/apt/archives/zernel-archive_*.deb
 fi
 
 #DEBHELPER#

@@ -1,0 +1,10 @@
+// Zernel: look for updates every day and install security updates by
+// themselves, with unattended-upgrades. What counts as a security update is
+// in 50unattended-upgrades (the base system's) and 52zernel-unattended-upgrades
+// (Zernel's). Nothing restarts the machine by itself; after a kernel update,
+// /run/reboot-required says that a restart is needed.
+//
+// Turn it off: sudo apt-get remove zernel-auto-updates
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+APT::Periodic::AutocleanInterval "7";
