@@ -9,6 +9,7 @@
 // Loads eBPF probes, consumes events from ring buffers, aggregates metrics,
 // and exposes them via Prometheus endpoint and WebSocket for the CLI IDE.
 
+mod access;
 mod aggregation;
 mod alerts;
 mod consumers;
@@ -25,6 +26,7 @@ mod websocket_server;
 use aggregation::{AggregatedMetrics, Source};
 use anyhow::Result;
 use clap::Parser;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::{info, warn};
@@ -41,6 +43,16 @@ struct Args {
     /// WebSocket telemetry stream port
     #[arg(long, default_value = "9092", env = "ZERNEL_WS_PORT")]
     ws_port: u16,
+
+    /// Address to listen on. Anything other than 127.0.0.1 or ::1 needs
+    /// --token-file, and other machines must then present the token
+    #[arg(long, default_value = "127.0.0.1", env = "ZERNEL_LISTEN")]
+    listen: std::net::IpAddr,
+
+    /// File whose first line is the token other machines must present
+    /// (24 characters or more, not readable by other users)
+    #[arg(long, env = "ZERNEL_TOKEN_FILE")]
+    token_file: Option<std::path::PathBuf>,
 
     /// WebSocket push interval in milliseconds
     #[arg(long, default_value = "1000", env = "ZERNEL_PUSH_INTERVAL_MS")]
@@ -80,6 +92,16 @@ async fn main() -> Result<()> {
     let args = Args::parse();
 
     info!("zerneld v{}", env!("CARGO_PKG_VERSION"));
+
+    // Refuse to listen beyond this machine without a token, before
+    // anything else starts.
+    let token = args
+        .token_file
+        .as_deref()
+        .map(access::read_token)
+        .transpose()?;
+    access::check_listen(args.listen, token.as_deref())?;
+    let access = access::Access::new(token);
 
     let source = select_source(
         args.simulate,
@@ -126,14 +148,20 @@ async fn main() -> Result<()> {
     }
 
     // Start servers
-    let metrics_srv = metrics_server::MetricsServer::new(Arc::clone(&metrics), args.metrics_port);
+    let metrics_srv = metrics_server::MetricsServer::new(
+        Arc::clone(&metrics),
+        SocketAddr::new(args.listen, args.metrics_port),
+        access.clone(),
+    );
     let ws_srv = websocket_server::WebSocketServer::new(
         Arc::clone(&metrics),
-        args.ws_port,
+        SocketAddr::new(args.listen, args.ws_port),
         args.push_interval_ms,
+        access,
     );
 
     info!(
+        listen = %args.listen,
         metrics_port = args.metrics_port,
         ws_port = args.ws_port,
         source = %source,

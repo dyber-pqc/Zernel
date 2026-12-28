@@ -105,13 +105,18 @@ pub enum DataCommands {
         #[arg(long, default_value = "1")]
         threads: usize,
     },
-    /// Serve dataset over network for multi-node training
+    /// Serve a dataset over HTTP, for example to the other machines of a training run
     Serve {
         /// Path to dataset
         path: String,
         /// Port to serve on
         #[arg(long, default_value = "8888")]
         port: u16,
+        /// Address to listen on. There is no sign-in: listen on another
+        /// address than 127.0.0.1 only on a network you trust, and allow the
+        /// port with: sudo zernel secure firewall allow <port> --from <network>
+        #[arg(long, default_value = "127.0.0.1")]
+        listen: std::net::IpAddr,
     },
 }
 
@@ -301,11 +306,23 @@ pub async fn run(cmd: DataCommands) -> Result<()> {
             }
         }
 
-        DataCommands::Serve { path, port } => {
-            println!("Serving dataset at {path} on port {port}...");
-            println!("URL: http://0.0.0.0:{port}");
+        DataCommands::Serve { path, port, listen } => {
+            let addr = std::net::SocketAddr::new(listen, port);
+            println!("Serving dataset at {path} on {addr}...");
+            println!("URL: http://{addr}");
+            if !listen.to_canonical().is_loopback() {
+                println!("There is no sign-in: everyone who can reach {addr} can read {path}.");
+            }
             let status = crate::python::command()
-                .args(["-m", "http.server", &port.to_string(), "--directory", &path])
+                .args([
+                    "-m",
+                    "http.server",
+                    &port.to_string(),
+                    "--bind",
+                    &listen.to_string(),
+                    "--directory",
+                    &path,
+                ])
                 .status()?;
             let _ = status;
         }

@@ -30,6 +30,12 @@ TimeoutStopSec=30
 Environment=ZERNEL_LOG=zernel_ebpf=info
 Environment=ZERNEL_METRICS_PORT=9091
 Environment=ZERNEL_WS_PORT=9092
+# This machine only. To let other machines read the figures, add a drop-in
+# (systemctl edit zerneld) with ZERNEL_LISTEN=0.0.0.0 and
+# ZERNEL_TOKEN_FILE=/etc/zernel/zerneld.token (chmod 600, 24 characters or
+# more); they then present the token, and the port has to be allowed in the
+# firewall (zernel secure firewall allow 9091).
+Environment=ZERNEL_LISTEN=127.0.0.1
 
 # BPF requires elevated privileges
 AmbientCapabilities=CAP_SYS_ADMIN CAP_BPF CAP_PERFMON CAP_NET_ADMIN

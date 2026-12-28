@@ -782,7 +782,8 @@ zernel data split ./reviews.csv --train 0.8 --val 0.1 --seed 42   # New train, v
 zernel data shard ./reviews.csv --shards 8   # New files of equal size
 zernel data cache ./data --to /nvme/cache   # rsync to fast storage
 zernel data benchmark ./data --threads 4    # How fast the files under a path can be read
-zernel data serve ./data --port 8888   # HTTP file server for multi-node
+zernel data serve ./data --port 8888   # HTTP file server, this machine only
+zernel data serve ./data --listen 0.0.0.0   # to other machines (no sign-in; allow the port in the firewall)
 ```
 
 ### `zernel data split <file>` and `zernel data shard <file>`

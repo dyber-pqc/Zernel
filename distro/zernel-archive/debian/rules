@@ -1,26 +1,13 @@
 #!/usr/bin/make -f
-# The repository's password is not in the source tree. The image build
-# passes the file that holds it in ZERNEL_APT_PASSWORD_FILE, and it goes
-# into /usr/share/zernel-archive/zernel.conf, readable by root only, from
-# where the postinst puts it in /etc/apt/auth.conf.d/zernel.conf unless
-# the machine already has a login for the repository. Built without it,
-# the package has no password, and the repository answers 401.
-
-AUTH = debian/zernel-archive/usr/share/zernel-archive/zernel.conf
-PASSWORD_FILE = $(ZERNEL_APT_PASSWORD_FILE)
+# The repository's password is not in this package, nor in the source
+# tree: a .deb stays in apt's download cache, which every user can read.
+# The image build writes /etc/apt/auth.conf.d/zernel.conf (root only)
+# itself, and on another system a person adds it by hand
+# (docs/install-on-debian-ubuntu.md).
 
 %:
 	dh $@
 
-execute_after_dh_install:
-	if [ -n "$(PASSWORD_FILE)" ] && [ -r "$(PASSWORD_FILE)" ]; then \
-		install -d $(dir $(AUTH)); \
-		printf 'machine apt.dyber.org login zernel password %s\n' "$$(cat '$(PASSWORD_FILE)')" > $(AUTH); \
-	else \
-		echo "zernel-archive: built without the repository's password"; \
-	fi
-
 execute_after_dh_fixperms:
 	find debian/zernel-archive/etc debian/zernel-archive/usr/share -type f -exec chmod 0644 {} +
 	chmod 0755 debian/zernel-archive/usr/lib/zernel-archive/check-mldsa
-	if [ -e $(AUTH) ]; then chmod 0600 $(AUTH); fi

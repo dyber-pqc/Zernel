@@ -1,5 +1,6 @@
 // Copyright (C) 2026 Dyber, Inc. — GPL-2.0
 
+use crate::access::Access;
 use crate::aggregation::AggregatedMetrics;
 use anyhow::Result;
 use futures_util::{SinkExt, StreamExt};
@@ -7,30 +8,38 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::sync::RwLock;
-use tokio_tungstenite::accept_async;
+use tokio_tungstenite::accept_hdr_async;
+use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::Message;
 use tracing::{debug, error, info, warn};
 
 /// WebSocket server for real-time telemetry streaming to `zernel watch`.
 pub struct WebSocketServer {
     metrics: Arc<RwLock<AggregatedMetrics>>,
-    port: u16,
+    addr: SocketAddr,
     push_interval_ms: u64,
+    access: Access,
 }
 
 impl WebSocketServer {
-    pub fn new(metrics: Arc<RwLock<AggregatedMetrics>>, port: u16, push_interval_ms: u64) -> Self {
+    pub fn new(
+        metrics: Arc<RwLock<AggregatedMetrics>>,
+        addr: SocketAddr,
+        push_interval_ms: u64,
+        access: Access,
+    ) -> Self {
         Self {
             metrics,
-            port,
+            addr,
             push_interval_ms,
+            access,
         }
     }
 
     pub async fn serve(&self) -> Result<()> {
-        let addr = SocketAddr::from(([0, 0, 0, 0], self.port));
-        let listener = TcpListener::bind(addr).await?;
-        info!(port = self.port, "WebSocket server listening");
+        let listener = TcpListener::bind(self.addr).await?;
+        info!(addr = %self.addr, "WebSocket server listening");
 
         let metrics = Arc::clone(&self.metrics);
         let interval_ms = self.push_interval_ms;
@@ -38,10 +47,31 @@ impl WebSocketServer {
         loop {
             let (stream, peer) = listener.accept().await?;
             let metrics = Arc::clone(&metrics);
+            let access = self.access.clone();
             info!(?peer, "WebSocket client connected");
 
             tokio::spawn(async move {
-                match accept_async(stream).await {
+                // The token is checked in the handshake, before any figure
+                // is sent. The error type is the one tungstenite's
+                // callback has to return.
+                #[allow(clippy::result_large_err)]
+                let check =
+                    move |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
+                        let authorization = req
+                            .headers()
+                            .get("authorization")
+                            .and_then(|v| v.to_str().ok());
+                        if access.allows(peer, authorization, req.uri().query()) {
+                            Ok(resp)
+                        } else {
+                            let mut refusal = ErrorResponse::new(Some(
+                                "a token is needed from another machine".into(),
+                            ));
+                            *refusal.status_mut() = StatusCode::UNAUTHORIZED;
+                            Err(refusal)
+                        }
+                    };
+                match accept_hdr_async(stream, check).await {
                     Ok(ws) => {
                         if let Err(e) = handle_connection(ws, metrics, interval_ms).await {
                             debug!(?peer, error = %e, "WebSocket connection ended");

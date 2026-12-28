@@ -48,7 +48,7 @@ TARGET_DEB_DIR="/var/cache/zernel-installer"
 # zernel-desktop/build-debs.sh. Every profile gets the first group. The
 # desktop profile gets every package the desktop image carries, which must
 # include the second group.
-ZERNEL_PACKAGES="zernel-release fonts-selawik zernel-cli zerneld zernel-scheduler zernel-pqcd zernel-dashboard zernel-archive"
+ZERNEL_PACKAGES="zernel-release fonts-selawik zernel-cli zerneld zernel-scheduler zernel-pqcd zernel-dashboard zernel-archive zernel-firewall zernel-auto-updates"
 ZERNEL_DESKTOP_PACKAGES="zernel-desktop-theme zernel-plasma-widgets zernel-desktop-settings"
 
 # Package lists, as used by distro/iso/build-iso.sh.
@@ -682,6 +682,17 @@ in_target systemctl enable zerneld.service zernel-scheduler.service
 
 install -D -m 0644 /etc/sysctl.d/99-zernel.conf "$MOUNT/etc/sysctl.d/99-zernel.conf"
 mkdir -p "$MOUNT/etc/zernel"
+
+# The login for Zernel's repository is not in the zernel-archive package
+# (its .deb stays in apt's download cache, which every user can read): the
+# live image has it as a file of its own, readable by root only, and so does
+# the installed system. The checksum lets zernel-archive's purge take it out.
+if [ -f /etc/apt/auth.conf.d/zernel.conf ]; then
+    install -D -m 0600 /etc/apt/auth.conf.d/zernel.conf "$MOUNT/etc/apt/auth.conf.d/zernel.conf"
+    if [ -f /var/lib/zernel-archive/zernel.conf.md5 ]; then
+        install -D -m 0644 /var/lib/zernel-archive/zernel.conf.md5 "$MOUNT/var/lib/zernel-archive/zernel.conf.md5"
+    fi
+fi
 
 # The NVIDIA repository is only configured, with its own signing key, as on
 # the live image. CUDA is installed from the vendor on demand.
