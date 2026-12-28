@@ -145,7 +145,7 @@ impl LoadReport {
     pub fn tokens_per_second(&self) -> Option<f64> {
         let tokens = self.completion_tokens?;
         let seconds = self.wall.as_secs_f64();
-        (seconds > 0.0).then(|| tokens as f64 / seconds)
+        (seconds > 0.0).then_some(tokens as f64 / seconds)
     }
 }
 

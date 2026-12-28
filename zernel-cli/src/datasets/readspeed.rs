@@ -31,11 +31,11 @@ pub struct ReadSpeed {
 
 impl ReadSpeed {
     pub fn megabytes_per_second(&self) -> Option<f64> {
-        (self.seconds > 0.0).then(|| self.bytes as f64 / 1e6 / self.seconds)
+        (self.seconds > 0.0).then_some(self.bytes as f64 / 1e6 / self.seconds)
     }
 
     pub fn files_per_second(&self) -> Option<f64> {
-        (self.seconds > 0.0).then(|| self.files as f64 / self.seconds)
+        (self.seconds > 0.0).then_some(self.files as f64 / self.seconds)
     }
 }
 

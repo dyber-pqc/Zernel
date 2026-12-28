@@ -6,7 +6,9 @@
 #   Stage 2: Runtime image with NVIDIA CUDA base
 #
 # Build:  docker build -t zernel .
-# Run:    docker run --gpus all -p 9091:9091 -p 9092:9092 zernel
+# Run:    docker run --gpus all --network host zernel
+#         zerneld answers 127.0.0.1 only (docs/configuration.md); with the
+#         host's network that is the host's own 127.0.0.1:9091 and :9092.
 
 # ============================================================
 # Stage 1: Builder

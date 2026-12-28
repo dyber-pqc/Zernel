@@ -202,13 +202,13 @@ impl Totals {
         Some(Summary {
             schema: 1,
             samples: self.samples,
-            cpu_mean: (self.cpu_count > 0).then(|| self.cpu_sum / self.cpu_count as f64),
+            cpu_mean: (self.cpu_count > 0).then_some(self.cpu_sum / self.cpu_count as f64),
             cpu_peak: self.cpu_peak,
             rss_peak_mib: self.rss_peak,
             gpu: (self.gpu_count > 0).then(|| GpuSummary {
                 count: self.gpu_count,
                 util_mean: (self.util_readings > 0)
-                    .then(|| self.util_sum / self.util_readings as f64),
+                    .then_some(self.util_sum / self.util_readings as f64),
                 util_peak: self.util_peak,
                 mem_peak_mib: self.mem_peak,
                 run_mem_peak_mib: self.run_mem_peak,
