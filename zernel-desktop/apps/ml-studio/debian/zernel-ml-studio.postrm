@@ -17,8 +17,11 @@ PRODUCT=/usr/share/codium/resources/app/product.json
 
 case "$1" in
     remove | purge | abort-install)
+        # A purge after a remove finds them taken out already.
         for file in "$LAUNCHER" "$ICON" $LETTERPRESS $TITLE_ICONS; do
-            dpkg-divert --package zernel-ml-studio --remove --rename --divert "$file.vscodium" "$file"
+            if [ "$(dpkg-divert --listpackage "$file")" = zernel-ml-studio ]; then
+                dpkg-divert --package zernel-ml-studio --remove --rename --divert "$file.vscodium" "$file"
+            fi
         done
         # The script that names the editor is gone with this package: put
         # VSCodium's name back the same way.
@@ -32,5 +35,18 @@ case "$1" in
         fi
         ;;
 esac
+
+# Purged: take out VSCodium's source if this package wrote it and nobody
+# changed it since (postinst). A source set up by VSCodium's own
+# instructions stays.
+if [ "$1" = purge ]; then
+    SOURCE=/etc/apt/sources.list.d/vscodium.sources
+    STATE=/var/lib/zernel-ml-studio/vscodium.sources.md5
+    if [ -f "$SOURCE" ] && [ -f "$STATE" ] &&
+        [ "$(md5sum < "$SOURCE" | cut -d' ' -f1)" = "$(cat "$STATE")" ]; then
+        rm -f "$SOURCE"
+    fi
+    rm -rf /var/lib/zernel-ml-studio
+fi
 
 #DEBHELPER#

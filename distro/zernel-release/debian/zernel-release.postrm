@@ -23,6 +23,7 @@ restore() {
 }
 
 if [ "$1" = remove ] || [ "$1" = purge ]; then
+    vendor=$(cat "$STATE/origins-default" 2>/dev/null || true)
     if [ -d "$STATE" ]; then
         restore /etc/issue issue
         restore /etc/issue.net issue.net
@@ -31,7 +32,7 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
     fi
 
     if [ "$(readlink /etc/dpkg/origins/default 2>/dev/null || true)" = zernel ]; then
-        ln -sfn debian /etc/dpkg/origins/default
+        ln -sfn "${vendor:-debian}" /etc/dpkg/origins/default
     fi
 
     if dpkg-divert --list /usr/lib/os-release | grep -q 'by zernel-release$'; then

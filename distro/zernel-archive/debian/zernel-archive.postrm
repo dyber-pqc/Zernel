@@ -1,11 +1,22 @@
 #!/bin/sh
-# When the package is purged: drop the index and signature the ML-DSA check
-# kept (/var/lib/zernel-archive).
+# When the package is purged: take out the source of Zernel's repository
+# and its password file if this package wrote them and nobody changed them
+# since (postinst), and drop what the package remembers and the index and
+# signature the ML-DSA check kept (/var/lib/zernel-archive). A source or
+# password a person added by hand stays: it is theirs.
 set -e
+
+STATE=/var/lib/zernel-archive
 
 case "$1" in
     purge)
-        rm -rf /var/lib/zernel-archive
+        for file in /etc/apt/sources.list.d/zernel.sources /etc/apt/auth.conf.d/zernel.conf; do
+            if [ -f "$file" ] && [ -f "$STATE/${file##*/}.md5" ] &&
+                [ "$(md5sum < "$file" | cut -d' ' -f1)" = "$(cat "$STATE/${file##*/}.md5")" ]; then
+                rm -f "$file"
+            fi
+        done
+        rm -rf "$STATE"
         ;;
 esac
 

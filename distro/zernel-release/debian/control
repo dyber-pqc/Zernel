@@ -21,3 +21,6 @@ Description: Zernel release identity
  and are restored if this package is removed. Fields that other software
  relies on to recognise a Debian-compatible system (ID_LIKE,
  VERSION_CODENAME) are kept.
+ .
+ It installs only over Debian 13 and refuses any other system. Zernel's
+ tools on another Debian or Ubuntu system do not need it.

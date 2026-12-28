@@ -12,5 +12,5 @@ launcher/com.visualstudio.CodeOSS.desktop  usr/share/applications
 skel/settings.json       etc/skel/.config/VSCodium/User
 lib/warm-font-cache      usr/lib/zernel-ml-studio
 lib/name-editor          usr/lib/zernel-ml-studio
-apt/vscodium.sources     etc/apt/sources.list.d
+apt/vscodium.sources     usr/share/zernel-ml-studio
 apt/vscodium-archive-keyring.asc  usr/share/keyrings

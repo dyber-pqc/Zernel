@@ -12,12 +12,21 @@ Vcs-Git: https://github.com/dyber-pqc/Zernel.git
 Package: zernel-cli
 Architecture: amd64
 Depends: ${shlibs:Depends}, ${misc:Depends}, libssl3t64 (>= 3.5)
-Recommends: python3
+Recommends: python3, python3-venv, openssh-client
+Suggests: rsync
 Description: Zernel command line: runs, models, data and post-quantum signing
  The zernel command: run a training script as a recorded experiment, read
  and compare the runs, save models with their origin and sign them with
  ML-DSA, summarise data files, install ML tools for the user who asks,
  and serve what was recorded to an assistant (zernel mcp).
+ .
+ Its signatures and encryption (zernel pqc) are ML-DSA and ML-KEM from
+ OpenSSL, which has them from version 3.5 on: the package needs that
+ version and is not installable on a system with an older OpenSSL.
+ Python runs the training scripts, and python3-venv lets zernel install
+ put ML tools into an environment of the user's. ssh reaches other
+ machines (zernel machine, zernel run --on), and rsync, where both ends
+ have it, copies only what changed.
 
 Package: zerneld
 Architecture: amd64

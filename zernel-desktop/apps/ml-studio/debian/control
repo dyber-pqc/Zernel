@@ -12,7 +12,7 @@ Vcs-Git: https://github.com/dyber-pqc/Zernel.git
 Package: zernel-ml-studio
 Architecture: all
 Pre-Depends: ${misc:Pre-Depends}
-Depends: ${misc:Depends}, codium
+Depends: ${misc:Depends}, codium, zernel-cli
 Recommends: fonts-b612, python3, zernel-desktop-theme, zernel-editor-addons
 Description: Zernel ML Studio, a code editor for machine learning work
  Zernel ML Studio is the VSCodium editor with two Zernel extensions,
@@ -30,7 +30,7 @@ Description: Zernel ML Studio, a code editor for machine learning work
  .
  The package replaces the launcher of VSCodium with one named Zernel ML
  Studio, and gives the editor that name in its About box and window, and
- the ML Studio icon. It adds VSCodium's own apt repository, so that the
- editor is updated as VSCodium publishes it, and names each new version
- again. Removing this package gives VSCodium its launcher, name and icon
- back.
+ the ML Studio icon. It adds VSCodium's own apt repository, unless the
+ machine has it already, so that the editor is updated as VSCodium
+ publishes it, and names each new version again. Removing this package
+ gives VSCodium its launcher, name and icon back.

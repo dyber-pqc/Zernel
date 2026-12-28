@@ -1,10 +1,12 @@
 #!/usr/bin/make -f
 # The repository's password is not in the source tree. The image build
 # passes the file that holds it in ZERNEL_APT_PASSWORD_FILE, and it goes
-# into /etc/apt/auth.conf.d/zernel.conf, readable by root only. Built
-# without it, the package has no password, and the repository answers 401.
+# into /usr/share/zernel-archive/zernel.conf, readable by root only, from
+# where the postinst puts it in /etc/apt/auth.conf.d/zernel.conf unless
+# the machine already has a login for the repository. Built without it,
+# the package has no password, and the repository answers 401.
 
-AUTH = debian/zernel-archive/etc/apt/auth.conf.d/zernel.conf
+AUTH = debian/zernel-archive/usr/share/zernel-archive/zernel.conf
 PASSWORD_FILE = $(ZERNEL_APT_PASSWORD_FILE)
 
 %:
