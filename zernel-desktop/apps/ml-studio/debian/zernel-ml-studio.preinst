@@ -21,8 +21,10 @@ TITLE_ICONS="/usr/share/codium/resources/app/out/media/code-icon.svg /usr/share/
 
 case "$1" in
     install | upgrade)
+        # --quiet: on every update dpkg-divert would otherwise print one
+        # "Leaving 'diversion of ...'" line for each of these files.
         for file in "$LAUNCHER" "$ICON" $LETTERPRESS $TITLE_ICONS; do
-            dpkg-divert --package zernel-ml-studio --add --rename --divert "$file.vscodium" "$file"
+            dpkg-divert --quiet --package zernel-ml-studio --add --rename --divert "$file.vscodium" "$file"
         done
         ;;
 esac
