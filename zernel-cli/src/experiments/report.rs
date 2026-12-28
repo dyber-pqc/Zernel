@@ -191,6 +191,9 @@ pub struct ShowReport {
     pub cwd: Option<String>,
     /// SHA-256 of the script as it was when the run started.
     pub script_sha256: Option<String>,
+    /// What scheduled the CPUs for the run: "zernel" (Zernel's policy, in
+    /// a scope of its own) or "kernel". Nothing for older runs.
+    pub cpu_scheduler: Option<String>,
     /// The files the run wrote, where the list was made: see `outputs`.
     pub outputs: Option<outputs::Outputs>,
     /// What the run used of the machine over time, thinned as `series` is.
@@ -219,7 +222,8 @@ impl ShowReport {
         });
         Self {
             cwd: context.as_ref().and_then(|c| c.cwd.clone()),
-            script_sha256: context.and_then(|c| c.script_sha256),
+            script_sha256: context.as_ref().and_then(|c| c.script_sha256.clone()),
+            cpu_scheduler: context.and_then(|c| c.cpu_scheduler),
             outputs,
             usage_series: usage::thin(usage::read(dir), max_points),
             schema: SCHEMA,

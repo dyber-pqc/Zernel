@@ -29,11 +29,19 @@ Description: Zernel daemon that reports GPU telemetry
 
 Package: zernel-scheduler
 Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}, zernel-scx-layered (= ${binary:Version})
+Description: Zernel CPU scheduling policy for training runs
+ Gives the training runs started with `zernel run` the CPU first when the
+ machine is busy, and keeps a share for everything else. It runs the
+ sched_ext scheduler scx_layered with Zernel's layers, and needs a kernel
+ with sched_ext. It is off until switched on with `zernel sched on`.
+
+Package: zernel-scx-layered
+Architecture: amd64
 Depends: ${shlibs:Depends}, ${misc:Depends}
-Recommends: zerneld
-Description: Zernel scheduler service
- The service of the Zernel CPU scheduler for ML work. On a kernel without
- sched_ext it does not change how the kernel schedules.
+Description: scx_layered, the sched_ext scheduler of the Zernel policy
+ scx_layered from the sched-ext project, built unchanged from its release.
+ It is installed in /usr/libexec/zernel, where zernel-scheduler starts it.
 
 Package: zernel-pqcd
 Architecture: amd64

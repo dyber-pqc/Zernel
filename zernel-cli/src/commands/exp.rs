@@ -232,6 +232,15 @@ pub async fn run(cmd: ExpCommands) -> Result<()> {
                 println!("  Machine:    {}", used.in_words());
                 println!("              from {} looks while it ran", used.samples);
             }
+            // Runs from before this was recorded say nothing.
+            match crate::experiments::context::read(&dir)
+                .and_then(|c| c.cpu_scheduler)
+                .as_deref()
+            {
+                Some("zernel") => println!("  CPU:        first, by Zernel's scheduling policy"),
+                Some(_) => println!("  CPU:        scheduled by the kernel's own scheduler"),
+                None => {}
+            }
 
             if !exp.hyperparams.is_empty() {
                 println!("\n  Hyperparameters:");

@@ -25,6 +25,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     apt-utils bzip2 cpio file rsync wget xz-utils unzip \
     curl git ca-certificates \
     build-essential pkg-config libssl-dev \
+    clang llvm libclang-dev libelf-dev zlib1g-dev libzstd-dev bpftool \
     debian-archive-keyring \
     dpkg-dev debhelper librsvg2-bin gnupg sqv \
     && rm -rf /var/lib/apt/lists/*
@@ -44,5 +45,5 @@ ENV ZERNEL_BUILD_DIR=/tmp/zernel-iso-build
 CMD ["bash", "-c", "\
     bash ./distro/iso/build-iso.sh && \
     cp distro/iso/zernel-*.iso /output/ && \
-    { [ ! -d distro/iso/zernel-*-apt-repo-* ] || cp -r distro/iso/zernel-*-apt-repo-* /output/; } && \
+    { [ ! -d distro/iso/zernel-*-apt-repo-* ] || cp -r distro/iso/zernel-*-apt-repo-* /output/; } &&     cp distro/iso/scx-*-source.tar.xz /output/ && \
     echo 'ISO files:' && ls -lh /output/*.iso || { echo 'ISO build failed'; exit 1; }"]

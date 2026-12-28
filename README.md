@@ -65,15 +65,19 @@ zernel-run train.py          # 2.2x faster. That's it.
 
 </details>
 
-#### sched_ext BPF Scheduler (59% faster context switches)
+#### CPU scheduling for training runs (sched_ext)
 
-| Benchmark | Stock Linux (CFS) | Zernel Scheduler | Result |
-|-----------|-------------------|------------------|--------|
-| **Context Switch Latency** | 14.26 +/- 2.87 us | **5.82 +/- 0.08 us** | **59% faster, 36x lower variance** |
-| **CPU MatMul 2048x2048** | 22.95 +/- 0.88 ms | 22.76 +/- 0.58 ms | Even |
-| **GPU Training (batch=256)** | 3.71 +/- 0.01 ms | **3.48 +/- 0.06 ms** | **6% faster** |
+Zernel's images run a kernel with sched_ext and ship a scheduling policy
+that gives the processes of runs started with `zernel run` the CPU first
+when the machine is busy, and keeps a share for everything else. It is the
+sched-ext project's scx_layered with Zernel's layers, and it is off until
+switched on with `zernel sched on`. What it does, what it needs and what
+was measured: [docs/scheduler.md](docs/scheduler.md).
 
-Verify: `cat /sys/kernel/sched_ext/root/ops` prints `zernel` when active.
+The figures an earlier BPF scheduler of Zernel's gave on the machine above
+(context switch latency, a matrix multiply and a training step) do not
+apply to what ships now: that scheduler was replaced, and the images never
+ran it.
 
 #### CPU Frequency Scaling (45% less CPU energy, RAPL-measured)
 
@@ -87,24 +91,19 @@ Zernel automatically drops CPU to 1.2 GHz during GPU compute phases (when CPU is
 
 #### Full Acceleration Stack
 
-The `zernel-scheduler` and `zernel-accel` daemons run together to provide:
+`zernel-accel/zernel_accel.py`, a script that is not on Zernel's images, provides:
 
-1. **BPF kernel scheduler** with per-CPU local dispatch and phase-aware time slices
-2. **Auto GPU process discovery** via nvidia-smi polling
-3. **Phase detection** (DataLoading / GpuCompute / NcclCollective / OptimizerStep)
-4. **Phase-to-BPF pipeline** -- writes detected phases to kernel `phase_map` for in-kernel optimization
-5. **Preemption control** -- prevents kernel from preempting CUDA/NCCL tasks
-6. **CPU affinity** -- pins data-loading threads to NUMA-local CPUs
-7. **GPU power management** -- adjusts clocks and power limits per phase
-8. **CPU frequency scaling** -- drops CPU frequency during GPU compute (45% CPU energy savings)
-9. **NCCL network priority** -- tc rules prioritize collective communication traffic
-10. **NUMA page migration** -- migrates process memory to GPU-local NUMA node
+1. **Auto GPU process discovery** via nvidia-smi polling
+2. **Phase detection** (DataLoading / GpuCompute / NcclCollective / OptimizerStep)
+3. **GPU power management** -- adjusts clocks and power limits per phase
+4. **CPU frequency scaling** -- drops CPU frequency during GPU compute (45% CPU energy savings)
+5. **NCCL network priority** -- tc rules prioritize collective communication traffic
+6. **NUMA page migration** -- migrates process memory to GPU-local NUMA node
 
 ### What Zernel Adds On Top
 
 | Metric | Stock Linux | With Zernel | How |
 |--------|------------|------------|-----|
-| **GPU utilization** | 60-80% (data starvation) | 90-98% | Phase-aware CPU scheduling boosts data pipeline priority |
 | **All-reduce latency** | Variable (p99 spikes) | Consistent | NCCL traffic gets kernel-level network priority via eBPF/tc |
 | **Energy per training run** | Baseline | **10-20% less** | Phase-aware GPU power management reduces clocks during idle phases |
 | **Time to first experiment** | Hours (driver setup) | **Minutes** | Pre-installed CUDA, PyTorch, JAX, vLLM, Ollama |
@@ -117,25 +116,23 @@ The `zernel-scheduler` and `zernel-accel` daemons run together to provide:
 
 ## How It Works
 
-### The Kernel Knows Your Workload
+### Training Runs Get the CPU First
 
-Zernel's `sched_ext` scheduler detects **five ML workload phases** in real time and applies different kernel policies to each:
+On a machine that is doing other work too, a training run's data loader
+workers and its main process wait for CPUs like every other process. With
+Zernel's scheduling policy on (`zernel sched on`), every process of a run
+started with `zernel run` is in a layer that gets the CPU first, near its
+other processes, while the desktop stays responsive and everything else
+keeps a share. It is a sched_ext scheduler, loaded into the kernel, with no
+change to the training script. It does not look at GPUs or at the phases
+of training.
 
-```
-  Training Step Timeline
-  ========================
-
-  [Data Loading]  →  [Forward Pass]  →  [Backward Pass]  →  [All-Reduce]  →  [Optimizer]
-       |                  |                   |                  |               |
-   CPU Priority:      GPU Priority:      GPU Priority:     Network Priority:  CPU Priority:
-   HIGH (+10)         LOW (-5, yield)    LOW (-5, yield)   HIGH (tc bypass)   HIGH (+10)
-       |                  |                   |                  |               |
-   "Feed the GPU      "CPU is idle,       "Same as           "NCCL is the     "Minimize
-    as fast as         give cycles to      forward pass"      critical path,    GPU idle
-    possible"          data loaders"                          prioritize it"    time"
-```
-
-This isn't a userspace library. It's a **BPF program loaded into the Linux kernel** that makes scheduling decisions at microsecond granularity. No code changes required -- it observes your processes via eBPF and acts automatically.
+Measured on a virtual machine with 8 CPUs, every one of them busy with
+other work: a CPU training job kept 95 to 98% of its idle speed with the
+policy on, against about a quarter under the kernel's own scheduler, and
+92% with the other work marked `CPUWeight=idle` by hand. One job on one
+machine; the tables and their limits are in
+[docs/scheduler.md](docs/scheduler.md).
 
 ### Energy Savings Through Intelligence
 
@@ -367,8 +364,8 @@ sudo ./distro/iso/build-iso.sh --profile desktop
 |  LAYER 4: eBPF Observability + Smart Power Management                |
 |  GPU memory . CUDA latency . NCCL . DataLoader . Energy tracking     |
 +---------------------------------------------------------------------+
-|  LAYER 3: sched_ext ML Scheduler + Predictive Prefetch               |
-|  Phase detection . NUMA-aware . Multi-tenant . Network priority      |
+|  LAYER 3: sched_ext scheduling policy for training runs              |
+|  scx_layered with Zernel's layers . runs first . desktop responsive  |
 +---------------------------------------------------------------------+
 |  LAYER 2: Kernel Configuration + sysctl Tuning                       |
 |  Huge pages . RDMA . BBR . No swap . 128MB network buffers           |
@@ -404,8 +401,10 @@ The deploy script handles everything:
 3. Installs NVIDIA drivers via DKMS
 4. Builds all Zernel crates (scheduler, CLI, eBPF daemon)
 5. Installs `zernel-runtime` Python package
-6. Starts the sched_ext scheduler and acceleration daemon
-7. Verifies: `cat /sys/kernel/sched_ext/root/ops` = `zernel`
+6. Starts the acceleration daemon
+
+Zernel's scheduling policy (`zernel sched`) comes with Zernel's images and
+packages, not with this script.
 
 ### Option 3: Build from source (development)
 
@@ -430,7 +429,7 @@ zernel bench quick     # 5-minute performance test
 | [Technical Reference](docs/technical-reference.md) | Complete technical spec with all 50+ commands |
 | [Architecture](docs/architecture.md) | System design, data flow, crate dependencies |
 | [Installation](docs/installation.md) | Build from source, hardware requirements, distro install |
-| [Scheduler](docs/scheduler.md) | Phase detection, NUMA, multi-tenant, configuration |
+| [Scheduler](docs/scheduler.md) | The CPU scheduling policy for training runs: how it works, what it needs, what was measured |
 | [eBPF Observability](docs/ebpf.md) | Probe architecture, Prometheus metrics, WebSocket |
 | [CLI Reference](docs/cli.md) | All 50+ commands with examples |
 | [Kernel Config](docs/kernel-config.md) | .config, sysctl, huge pages, RDMA |
@@ -444,7 +443,7 @@ zernel bench quick     # 5-minute performance test
 
 | | Ubuntu + Manual Tuning | Zernel |
 |---|---|---|
-| **Kernel scheduler** | CFS (generic, no ML awareness) | sched_ext with 5 ML phase types |
+| **Kernel scheduler** | EEVDF (generic, no idea which process is training) | sched_ext policy that gives `zernel run` runs the CPU first (`zernel sched on`) |
 | **GPU observability** | nvidia-smi (poll-based, no eBPF) | 5 eBPF probes (real-time, zero overhead) |
 | **Power management** | Static power limits | Phase-aware dynamic clocks (10-20% savings) |
 | **Data pipeline** | Hope the DataLoader is fast enough | Predictive prefetch (scheduler signals DataLoader) |
@@ -461,7 +460,7 @@ zernel bench quick     # 5-minute performance test
 
 | Component | Language | Key Libraries |
 |-----------|---------|---------------|
-| ML Scheduler | Rust + BPF C | libbpf-rs, sched_ext |
+| CPU scheduling policy | Rust, JSON layers | scx_layered (sched-ext project), sched_ext |
 | eBPF Daemon | Rust | hyper, tokio-tungstenite |
 | CLI IDE (50+ commands) | Rust | clap, ratatui, rusqlite, nom |
 | Signing and encryption | Rust | OpenSSL 3.5 (ML-DSA, ML-KEM, X25519, AES-256-GCM) |
@@ -483,14 +482,14 @@ zernel bench quick     # 5-minute performance test
 
 ## Roadmap
 
-- [x] Phase 1: sched_ext BPF scheduler with phase-aware scheduling
+- [x] Phase 1: sched_ext scheduling policy for training runs (scx_layered with Zernel's layers)
 - [x] Phase 2: eBPF observability, GPU watchdog, power management
 - [x] Phase 3: 60+ CLI tools (gpu, bench, debug, optimize, fleet, audit, etc.)
 - [x] Phase 4: Bootable ISO (server + Plasma desktop profiles)
 - [x] Phase 5: Post-quantum signatures and encryption for model files (ML-DSA, ML-KEM)
 - [x] Phase 6: zernel-runtime (2.2x auto training speedup)
 - [x] Phase 7: Kernel-level acceleration (CPU freq scaling, NCCL priority, NUMA migration)
-- [x] Phase 7.5: Bare-metal validation on RTX 4060 (sched_ext verified, benchmarks published)
+- [x] Phase 7.5: Bare-metal validation on RTX 4060 of an earlier BPF scheduler, since replaced
 - [ ] Phase 8: **A100/H100 benchmarks** (GPU power management at 200-700W range)
 - [ ] Phase 9: Enterprise dashboard, multi-tenant billing, SSO
 - [ ] Phase 10: FedRAMP/HIPAA certification, air-gapped deployment

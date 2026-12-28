@@ -34,15 +34,11 @@ zernel_dataloader_wait_seconds{pid="<pid>", quantile="0.5"}
 zernel_dataloader_wait_seconds{pid="<pid>", quantile="0.99"}
 ```
 
-### Scheduler Metrics (Planned)
+### Scheduler
 
-```
-zernel_scheduler_tasks{type="total|ml"}
-zernel_scheduler_decisions_total
-zernel_scheduler_phase_transitions_total
-zernel_scheduler_phase_tasks{phase="data_loading|gpu_compute|nccl_collective|optimizer_step|unknown"}
-zernel_scheduler_phase_time_pct{phase="..."}
-```
+The scheduling policy has no metrics endpoint. `zernel sched status --json`
+says whether it is on, and scx_layered's own statistics are read with
+`sudo /usr/libexec/zernel/scx_layered --monitor 1` while it runs.
 
 ## Health Check
 

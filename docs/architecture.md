@@ -14,8 +14,8 @@ Zernel is structured as five discrete layers. Each layer is independently valuab
 |  LAYER 4: eBPF Observability Layer (zerneld)                        |
 |  zernel-ebpf crate | GPL-2.0                                        |
 +---------------------------------------------------------------------+
-|  LAYER 3: sched_ext ML Scheduler                                    |
-|  zernel-scheduler crate | GPL-2.0                                   |
+|  LAYER 3: sched_ext scheduling policy for training runs            |
+|  zernel-scheduler crate + scx_layered | GPL-2.0                     |
 +---------------------------------------------------------------------+
 |  LAYER 2: Zernel Kernel Configuration + Tuning                      |
 |  distro/ directory | GPL-2.0                                        |
@@ -62,8 +62,8 @@ Training Script (PyTorch/JAX)
                       |
                       v
                +------+-------+
-               | sched_ext    |     (Layer 3 ML scheduler)
-               | zernel-sched |---> BPF maps (task state, decisions)
+               | sched_ext    |     (Layer 3: scx_layered with Zernel's
+               | scx_layered  |      layers; runs matched by their scope)
                +--------------+
                       |
                       v
@@ -88,13 +88,13 @@ zernel-ebpf (Layer 4)
   `-- (no Cargo dependency on other Zernel crates)
 
 zernel-scheduler (Layer 3)
-  |-- loads sched_ext BPF scheduler
-  |-- maintains task state in BPF maps
+  |-- checks the kernel and Zernel's layers (layers.json)
+  |-- becomes scx_layered (zernel-scx-layered), which loads into sched_ext
   `-- (no Cargo dependency on other Zernel crates)
 ```
 
 The three crates communicate at runtime via:
-- **BPF maps** (scheduler <-> kernel)
+- **systemd scopes**: `zernel run` puts each run in `zernel-run-<id>.scope`, which the scheduler's layers match
 - **WebSocket** (zerneld -> CLI)
 - **Prometheus HTTP** (zerneld -> any monitoring stack)
 
@@ -106,16 +106,9 @@ They have no compile-time Cargo dependencies on each other, enabling independent
 zernel/
 |-- Cargo.toml                 # Workspace root
 |-- zernel-scheduler/          # Layer 3
-|   |-- src/
-|   |   |-- main.rs            # Entry point, BPF loader
-|   |   |-- scheduler.rs       # Core scheduling logic
-|   |   |-- phase_detector.rs  # ML workload phase detection
-|   |   |-- task_state.rs      # Per-task state + phase time tracking
-|   |   |-- numa.rs            # NUMA topology detection + CPU selection
-|   |   |-- multi_tenant.rs    # GPU-proportional multi-tenant scheduling
-|   |   |-- config.rs          # TOML configuration system
-|   |   |-- telemetry.rs       # Prometheus metrics export
-|   |   `-- bpf/               # BPF C source (reference skeletons)
+|   |-- src/main.rs            # Checks the kernel and the layers, starts scx_layered
+|   |-- layers.json            # Zernel's layers for scx_layered
+|   |-- bench/                 # The scheduler benchmark
 |   `-- Cargo.toml
 |-- zernel-ebpf/               # Layer 4
 |   |-- src/

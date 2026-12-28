@@ -32,6 +32,7 @@ pub mod power;
 pub mod pqc;
 pub mod profile;
 pub mod run;
+pub mod sched;
 pub mod secure;
 pub mod serve;
 pub mod tune;

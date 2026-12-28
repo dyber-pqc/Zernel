@@ -11,11 +11,29 @@ Files: bin/zerneld bin/zernel-scheduler system/zerneld.service system/zernel-sch
 Copyright: 2026 Dyber, Inc.
 License: GPL-2
 
+Files: bin/scx_layered scx/crate-licences.txt
+Copyright: Meta Platforms, Inc. and affiliates, and the authors of the sched-ext project
+License: GPL-2-only
+Comment: scx_layered from https://github.com/sched-ext/scx, release v1.1.5,
+ built unchanged by distro/scripts/build-scx.sh. Its complete source, with
+ the Rust crates it was built with, is published beside each Zernel image
+ as scx-1.1.5-source.tar.xz, and Dyber, Inc. sends it to anyone who asks.
+ The program contains code of Rust crates under their own licences; their
+ notices are in /usr/share/doc/zernel-scx-layered/crate-licences.txt.
+
 License: LicenseRef-Zernel-Enterprise
  The Zernel Enterprise License of Dyber, Inc. Its full text is installed
  as LICENSE-ENTERPRISE in /usr/share/doc/ of each package.
 
 License: GPL-2
+ This program is free software; you can redistribute it and/or modify it
+ under the terms of the GNU General Public License version 2 as published
+ by the Free Software Foundation.
+ .
+ On Debian systems, the complete text of the GNU General Public License
+ version 2 can be found in /usr/share/common-licenses/GPL-2.
+
+License: GPL-2-only
  This program is free software; you can redistribute it and/or modify it
  under the terms of the GNU General Public License version 2 as published
  by the Free Software Foundation.

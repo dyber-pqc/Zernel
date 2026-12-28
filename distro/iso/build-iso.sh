@@ -3,7 +3,8 @@
 # Copyright (C) 2026 Dyber, Inc.
 #
 # Builds a bootable Zernel Linux ISO using Debian live-build.
-# Base: Debian 13 "trixie" (Linux 6.12, KDE Plasma 6, OpenSSL 3.5).
+# Base: Debian 13 "trixie" (KDE Plasma 6, OpenSSL 3.5), with the Linux
+# kernel from trixie-backports (7.3 or later), which has sched_ext.
 #
 # Requires: live-build, debootstrap, squashfs-tools, cargo, dpkg-dev,
 #   debhelper, sudo. The desktop profile also needs librsvg2-bin.
@@ -146,6 +147,15 @@ lb config \
     --iso-volume "Zernel ${VERSION}" \
     --memtest none
 
+# The kernel: the base distribution's signed kernel from trixie-backports,
+# which has sched_ext (the release's 6.12 kernel does not). The source and
+# the pin are in the image as well as in the build, so that updates follow
+# the same kernel (distro/kernel). Files in config/archives without a
+# .chroot or .binary suffix are used for both.
+mkdir -p config/archives
+install -m 0644 "$REPO_ROOT/distro/kernel/zernel-kernel.list" config/archives/zernel-kernel.list
+install -m 0644 "$REPO_ROOT/distro/kernel/zernel-kernel.pref" config/archives/zernel-kernel.pref
+
 # Boot menu: Zernel artwork and entry names instead of live-build's own
 mkdir -p config/bootloaders
 cp -r "$REPO_ROOT/distro/iso/bootloaders/." config/bootloaders/
@@ -229,6 +239,12 @@ fi
 # ============================================================
 echo "[4/8] Building Zernel binaries..."
 (cd "$REPO_ROOT" && cargo build --workspace --release)
+# scx_layered, the sched_ext scheduler Zernel's CPU policy runs on: the
+# sched-ext project's release, checked against the checksum in the script
+# and built unchanged. Its source, with the crates it was built with, is
+# put beside the ISO (GPL-2.0).
+SCX_OUT="$BUILD_DIR/scx"
+bash "$REPO_ROOT/distro/scripts/build-scx.sh" "$SCX_OUT" "$BUILD_DIR/cache/scx"
 
 # The programs go into packages (distro/programs), so that apt can update
 # them: copied to a scratch place with the programs and their service,
@@ -242,6 +258,11 @@ for program in zernel zernel-scheduler zernel-dashboard zernel-pqcd zernel-readi
     install -m 0755 "$REPO_ROOT/target/release/$program" "$PROGRAMS/bin/"
 done
 install -m 0755 "$REPO_ROOT/target/release/zernel-ebpf" "$PROGRAMS/bin/zerneld"
+install -m 0755 "$SCX_OUT/scx_layered" "$PROGRAMS/bin/"
+mkdir -p "$PROGRAMS/scx"
+install -m 0644 "$SCX_OUT/crate-licences.txt" "$PROGRAMS/scx/"
+mkdir -p "$PROGRAMS/scheduler"
+install -m 0644 "$REPO_ROOT/zernel-scheduler/layers.json" "$PROGRAMS/scheduler/"
 # install, not cp: these are 0644 whatever their mode in the checkout.
 install -m 0644 "$REPO_ROOT/distro/systemd/zerneld.service" \
     "$REPO_ROOT/distro/systemd/zernel-scheduler.service" \
@@ -361,7 +382,33 @@ printf '%s\n' "$ZERNEL_BUILD_ID" > config/includes.chroot/etc/zernel/build-id
 cat > config/hooks/live/02-zernel-services.hook.chroot << 'HOOK'
 #!/bin/bash
 systemctl enable zerneld.service || true
-systemctl enable zernel-scheduler.service || true
+
+# The kernel has sched_ext, which Zernel's scheduling policy needs, and is
+# the one from trixie-backports. zernel-scheduler.service is not enabled:
+# `zernel sched on` switches it on (docs/scheduler.md).
+KERNEL_CONFIGS=(/boot/config-*)
+[ -e "${KERNEL_CONFIGS[0]}" ] || {
+    echo "ERROR: the image has no kernel" >&2
+    exit 1
+}
+for config in "${KERNEL_CONFIGS[@]}"; do
+    grep -q '^CONFIG_SCHED_CLASS_EXT=y$' "$config" || {
+        echo "ERROR: the kernel of $config has no sched_ext" >&2
+        exit 1
+    }
+done
+dpkg-query -W -f '${Version}\n' linux-image-amd64 | grep -q '~bpo' || {
+    echo "ERROR: linux-image-amd64 is not the one from trixie-backports" >&2
+    exit 1
+}
+[ -x /usr/libexec/zernel/scx_layered ] || {
+    echo "ERROR: /usr/libexec/zernel/scx_layered is not in the image" >&2
+    exit 1
+}
+/usr/bin/zernel-scheduler --check-config > /dev/null || {
+    echo "ERROR: zernel-scheduler does not accept its layer configuration" >&2
+    exit 1
+}
 
 # Zernel's programs come as packages, into /usr/bin, and nothing of them
 # is left in /usr/local/bin, where an older image had them.
@@ -465,6 +512,9 @@ if [ -f "live-image-${ARCH}.hybrid.iso" ]; then
     echo "Size: $(du -h "$SCRIPT_DIR/$ISO_NAME" | cut -f1)"
     echo ""
     echo "Write to USB: sudo dd if=$ISO_NAME of=/dev/sdX bs=4M status=progress"
+    # The source of the GPL-2.0 program built in step 4, beside the image
+    # that carries it.
+    install -m 0644 "$SCX_OUT"/scx-*-source.tar.xz "$SCRIPT_DIR/"
 else
     echo "ERROR: ISO build failed. Check logs above."
     exit 1

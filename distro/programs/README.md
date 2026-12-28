@@ -3,7 +3,8 @@
 The programs of the Rust workspace, packaged so that apt can install and
 update them: `zernel-cli` (the `zernel` command), `zerneld`,
 `zernel-scheduler`, `zernel-pqcd`, `zernel-dashboard` and
-`zernel-readiness-center`. They go to `/usr/bin`.
+`zernel-readiness-center`, which go to `/usr/bin`, and `zernel-scx-layered`,
+the one program here that is not Dyber's.
 
 Nothing is compiled by these packages. The image build compiles the
 workspace once (`distro/iso/build-iso.sh`, step 4), copies this directory
@@ -16,7 +17,8 @@ builds the packages from that (`distro/scripts/build-deb.sh`).
 |---|---|---|
 | zernel-cli | `zernel` | |
 | zerneld | `zerneld` (crate zernel-ebpf) | its service, started at boot |
-| zernel-scheduler | `zernel-scheduler` | its service, started at boot |
+| zernel-scheduler | `zernel-scheduler` | its service and Zernel's layers (`/usr/share/zernel/scheduler/layers.json`); not enabled, `zernel sched on` switches it on |
+| zernel-scx-layered | `scx_layered`, from the sched-ext project (GPL-2.0), in `/usr/libexec/zernel` | the licences of the crates in it; built by `distro/scripts/build-scx.sh`, whose source archive goes beside the ISO |
 | zernel-pqcd | `zernel-pqcd` | its service, its D-Bus name and the polkit actions; started over D-Bus when asked |
 | zernel-dashboard | `zernel-dashboard` | its service, not enabled |
 | zernel-readiness-center | `zernel-readiness-center` | its launcher; desktop images only |

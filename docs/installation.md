@@ -63,21 +63,19 @@ sudo zerneld
 zerneld --simulate
 ```
 
-### Install the Scheduler
+### The Scheduling Policy
+
+It needs a kernel with sched_ext and scx_layered, which Zernel's images and
+the `zernel-scheduler` and `zernel-scx-layered` packages bring. Built from
+source it runs as:
 
 ```bash
-# Copy binary
-sudo cp target/release/zernel-scheduler /usr/local/bin/zernel-scheduler
-
-# Create config directory
-sudo mkdir -p /etc/zernel
-
-# Generate default config
-zernel-scheduler --dump-config | sudo tee /etc/zernel/scheduler.toml
-
-# Start (requires Linux 6.12+ with BPF feature)
-sudo zernel-scheduler
+bash distro/scripts/build-scx.sh /tmp/scx /tmp/scx-cache
+sudo target/release/zernel-scheduler --scx-layered /tmp/scx/scx_layered \
+    --layers zernel-scheduler/layers.json
 ```
+
+See [scheduler.md](scheduler.md).
 
 ## Cross-Platform Development
 

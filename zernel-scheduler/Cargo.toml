@@ -4,32 +4,12 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license = "GPL-2.0"
-description = "Zernel sched_ext ML-aware CPU scheduler"
-
-[features]
-default = []
-# BPF compilation requires Linux + clang/llvm. Disabled by default for cross-platform dev.
-bpf = ["libbpf-rs", "libbpf-cargo"]
+description = "Starts Zernel's CPU scheduling policy: scx_layered on sched_ext, with Zernel's layers"
 
 [dependencies]
 anyhow.workspace = true
-serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
-tracing.workspace = true
-tracing-subscriber.workspace = true
-libbpf-rs = { version = "0.24", optional = true }
-toml = "0.8"
 clap = { version = "4", features = ["derive", "env"] }
-
-[build-dependencies]
-libbpf-cargo = { version = "0.24", optional = true }
 
 [dev-dependencies]
 tempfile = "3"
-criterion = { version = "0.5", features = ["html_reports"] }
-proptest = "1"
-
-[[bench]]
-name = "scheduler_bench"
-harness = false

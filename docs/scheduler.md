@@ -1,152 +1,162 @@
-# sched_ext ML Scheduler
+# Zernel's CPU scheduling policy
 
 > Copyright (C) 2026 Dyber, Inc.
 
-## Overview
-
-Zernel ships a custom `sched_ext` CPU scheduler written in Rust, purpose-built for ML workloads. It leverages the `sched_ext` framework (merged into Linux 6.12) to load a fully custom, pluggable CPU scheduler into the kernel at runtime -- without forking the kernel.
-
-## Why a Custom Scheduler Matters for ML
-
-Standard Linux schedulers (CFS, EEVDF) are designed for general-purpose workloads. ML training on GPUs has a fundamentally different workload profile:
-
-1. **Data loading phase**: Many CPU threads doing I/O, deserializing tensors, augmenting data
-2. **Forward pass phase**: CPU threads are mostly idle waiting for GPU compute
-3. **Backward pass**: GPU-heavy, CPU coordination overhead
-4. **NCCL all-reduce**: Network-heavy, CPU threads doing MPI-style coordination
-5. **Optimizer step**: Short CPU burst, should be scheduled with high priority
-
-The standard scheduler has no concept of these phases. Zernel's scheduler does.
-
-## Phase Detection
-
-The scheduler maintains per-task state and classifies each ML process into one of five phases:
-
-```rust
-enum WorkloadPhase {
-    DataLoading,     // High I/O, many threads, CPU-intensive
-    GpuCompute,      // CPU idle, waiting on GPU
-    NcclCollective,  // Network coordination for collectives
-    OptimizerStep,   // Short CPU burst after GPU sync
-    Unknown,         // Non-ML or unclassified
-}
-```
-
-### Detection Heuristics
-
-| Phase | Signals |
-|-------|---------|
-| DataLoading | `io_wait_fraction > 0.3` AND `gpu_utilization < 10%` |
-| GpuCompute | `gpu_utilization > 80%` AND `cpu_burst_duration == 0` |
-| NcclCollective | `nccl_active == true` AND `futex_wait_count > 0` |
-| OptimizerStep | `cpu_burst < 5ms` AND `last_gpu_sync > 0` |
-
-### Phase Stability
-
-To prevent rapid phase flapping, the scheduler uses a stability tracker. A phase transition only commits after `phase_stability_count` consecutive identical classifications (default: 3).
-
-## Scheduling Policy
-
-| Phase | CPU Priority | Preemption | Latency Target | Rationale |
-|-------|-------------|------------|---------------|-----------|
-| DataLoading | +10 (high) | Aggressive | 100us | More CPU = faster pipeline = GPU never starves |
-| GpuCompute | -5 (low) | Immediate yield | -- | CPU doing nothing useful, give it to data loaders |
-| NcclCollective | +10 (high) | Low latency | 50us | Collectives are on the critical path |
-| OptimizerStep | +10 (high) | Preemptive | 100us | Minimize GPU idle time between steps |
-| Unknown | 0 (normal) | Standard | -- | CFS-equivalent behavior |
-
-## NUMA-Aware CPU Selection
-
-On multi-socket servers, the scheduler reads NUMA topology from `/sys/devices/system/node/` and GPU-to-NUMA mappings from PCI sysfs:
+When the machine is busy, the processes of a training run started with
+`zernel run` get the CPU first, and the rest of the machine keeps a share
+of it. That is the whole policy. It is off until someone switches it on.
 
 ```
-NUMA Node 0: CPUs 0-31, GPU 0-3
-NUMA Node 1: CPUs 32-63, GPU 4-7
+zernel sched status     whether it is on, and whether this kernel can run it
+zernel sched on         switch it on, now and at every start
+zernel sched off        switch it off
 ```
 
-When scheduling a task bound to GPU 2, the scheduler prefers CPUs 0-31 (same NUMA node). Within that set, it picks the CPU with the lowest current load.
+`on` and `off` ask for an administrator's password, as `systemctl` does.
 
-## Multi-Tenant Scheduling
+## How it works
 
-On shared GPU servers, the scheduler enforces GPU-proportional CPU allocation:
+The policy is not a scheduler of Zernel's own. It is a set of layers for
+**scx_layered**, a scheduler of the [sched-ext project](https://github.com/sched-ext/scx)
+(GPL-2.0, from Meta), loaded into the kernel through **sched_ext**, the
+kernel's way of letting a BPF program decide which process runs where.
 
-- If Job A has 2 GPUs and Job B has 6 GPUs, Job B gets 3x the CPU scheduling weight
-- Priority classes: `Training > Inference > Interactive > Background`
-- One job's data loading burst cannot starve another job's NCCL collectives
+- `zernel-scx-layered` installs scx_layered in `/usr/libexec/zernel`, built
+  unchanged from the release named in `distro/scripts/build-scx.sh`. Its
+  source, with the Rust crates it was built with, is published beside each
+  image as `scx-<version>-source.tar.xz`.
+- `zernel-scheduler` is the service (`zernel-scheduler.service`, not
+  enabled when installed). Its program checks that the kernel has
+  sched_ext, that no other sched_ext scheduler is running and that the
+  layers are well formed, and then becomes scx_layered with the layers.
+- `zernel run` starts each run in a systemd scope of its own, named
+  `zernel-run-<experiment>`, which holds the script and every process it
+  starts, such as DataLoader workers. That name is what the policy matches.
 
-### Priority Classes
+The layers, in `/usr/share/zernel/scheduler/layers.json`:
 
-| Class | Base Priority | Use Case |
-|-------|--------------|----------|
-| Training | +5 | Training jobs -- highest resource allocation |
-| Inference | +3 | Inference serving -- latency-sensitive |
-| Interactive | +1 | Jupyter notebooks -- responsive but best-effort |
-| Background | -5 | Batch preprocessing -- lowest priority |
+| Layer | Who | What it gets |
+|---|---|---|
+| training | every process in a `zernel-run-*.scope` | up to three quarters of the CPUs as its own, kept near each other; takes a CPU from the last layer when none is idle; holds nothing when no run is going |
+| desktop | the desktop session (Plasma runs its parts in `session.slice`) | takes a CPU from the last layer when none is idle, never from training, so the screen keeps answering |
+| everything else | every other process | the CPUs the layers above do not use |
 
-## Configuration
+To change them for one machine, copy the file to
+`/etc/zernel/scheduler/layers.json`, edit it, check it with
+`zernel-scheduler --check-config`, and restart the service. The format is
+scx_layered's: `scx_layered --help` describes every setting. Match cgroups
+with `CgroupRegex` or `CgroupPrefix`: scx_layered 1.1.5 accepts
+`CgroupContains` but never matches it, and `zernel-scheduler --check-config`
+refuses it.
 
-The scheduler reads from `/etc/zernel/scheduler.toml`:
+## What it needs
 
-```toml
-[general]
-phase_eval_interval_ms = 100
-gpu_poll_interval_ms = 500
-max_tracked_tasks = 65536
+- **A kernel with sched_ext** (`CONFIG_SCHED_CLASS_EXT`). Zernel's images
+  run the base distribution's signed kernel from trixie-backports (7.3 or
+  later) for this, because the release's own 6.12 kernel was built without
+  it. Secure Boot works with it as with the release kernel.
+  `distro/kernel/zernel-kernel.pref` keeps the kernel, and only the
+  kernel, on that track.
+- **Runs in a scope.** `zernel run` gives a run its scope when the user's
+  systemd service manager is there and the scope cannot end before the
+  run would have:
+  - in a desktop session, always;
+  - over SSH, only for a user with lingering on (`loginctl enable-linger`).
+    Without lingering the service manager stops shortly after the last
+    login ends, and a run left going in tmux or under nohup would stop
+    with it, so such a run gets no scope and `zernel run` says so;
+  - in a container, under `sudo`, or without systemd, never.
+  Runs started on another machine with `zernel run --on` are not given a
+  scope there yet.
 
-[phase_detection]
-io_wait_threshold = 0.3
-optimizer_burst_max_ns = 5000000
-gpu_idle_threshold = 10
-gpu_active_threshold = 80
-phase_stability_count = 3
-nccl_detection_enabled = false
+A run records what scheduled it, `cpu_scheduler` in its `context.json`:
+`zernel` when the policy was on and the run had a scope, `kernel`
+otherwise.
 
-[numa]
-enabled = true
-gpu_affinity = true
-memory_affinity = true
+## When something goes wrong
 
-[multi_tenant]
-enabled = false
-default_priority_class = "normal"
+A sched_ext scheduler cannot take the machine down with it: if
+scx_layered stops, crashes, or leaves a process waiting too long, the
+kernel throws it out and its own scheduler takes over again at once. The
+service restarts it at most three times in two minutes and then stays off.
+`journalctl -u zernel-scheduler` says why.
 
-[telemetry]
-metrics_port = 9093
-push_interval_ms = 1000
-```
+## What was measured
 
-Generate a default config:
+`zernel-scheduler/bench` holds the benchmark: one CPU training job (a
+small network on the CPU, fed by DataLoader workers doing image-like work)
+started with `zernel run`, with nothing else running and with `stress-ng`
+on every CPU. It reports training speed, the slow tail of step times, how
+long the run waited for a CPU (from the scope's pressure stall
+information), and how much work the background got done meanwhile.
+`run.sh` runs the conditions in a new random order in each repetition;
+`summarize.py` makes the tables below.
 
-```bash
-zernel-scheduler --dump-config > /etc/zernel/scheduler.toml
-```
+**Machine:** a virtual machine with 8 virtual CPUs and 16 GB of memory
+(KVM, on an Intel Core Ultra 9 285), the Zernel desktop image of build
+20261214T010513Z with these layers, kernel 7.3.4, PyTorch 2.15.0 (CPU),
+300 steps of batch 64 with 4 loader workers and 4 training threads, 5
+repetitions. Medians, with the lowest and highest in brackets.
 
-## Telemetry
+First series (December 27, 2026):
 
-The scheduler exports metrics in Prometheus format:
+| Condition | Training, samples/s | Share of idle speed | Step time, 99th percentile | Waited for a CPU | Background, stress-ng bogo ops/s |
+|---|---|---|---|---|---|
+| idle, kernel's scheduler | 756 (684 to 782) | 100% | 121 ms | 0.00 s | |
+| idle, the policy on | 730 (568 to 791) | 97% | 114 ms | 0.01 s | |
+| busy, kernel's scheduler | 168 (152 to 188) | 22% | 915 ms | 45 s | 13,787 |
+| busy, background at nice 19 | 179 (165 to 186) | 24% | 516 ms | 43 s | 14,079 |
+| busy, the policy on | 717 (668 to 735) | 95% | 107 ms | 0.03 s | 10,233 |
 
-```
-zernel_scheduler_tasks{type="total"} 42
-zernel_scheduler_tasks{type="ml"} 8
-zernel_scheduler_decisions_total 1847293
-zernel_scheduler_phase_transitions_total 4821
-zernel_scheduler_phase_tasks{phase="data_loading"} 3
-zernel_scheduler_phase_tasks{phase="gpu_compute"} 4
-zernel_scheduler_phase_time_pct{phase="gpu_compute"} 72.30
-zernel_scheduler_phase_time_pct{phase="data_loading"} 18.50
-```
+Nice did little because on a systemd machine nice only orders processes
+of one cgroup, and the background and the run were in different ones. The
+best a systemd machine offers today is to put the background in a scope
+with `CPUWeight=idle`. Second series, the same day, with that condition:
 
-## BPF Implementation
+| Condition | Training, samples/s | Share of idle speed | Step time, 99th percentile | Waited for a CPU | Background, stress-ng bogo ops/s |
+|---|---|---|---|---|---|
+| idle, kernel's scheduler | 752 (749 to 797) | 100% | 110 ms | 0.00 s | |
+| busy, kernel's scheduler | 178 (169 to 184) | 24% | 490 ms | 46 s | 14,263 |
+| busy, background with `CPUWeight=idle` | 691 (639 to 722) | 92% | 139 ms | 0.68 s | 10,453 |
+| busy, the policy on | 735 (705 to 755) | 98% | 108 ms | 0.03 s | 10,258 |
 
-The scheduler uses two components:
+The image of build 20261227T213048Z ships these layers. On it (kernel
+7.3.8, the same virtual machine, 2 repetitions), the busy machine gave
+189 samples/s under the kernel's own scheduler and 717 with the policy
+on.
 
-1. **Userspace daemon** (Rust): Maintains per-task state, runs phase detection, writes scheduling decisions to BPF maps
-2. **Kernel BPF program** (C): Implements `sched_ext` ops, reads decisions from BPF maps, applies them at scheduling decision points
+What this shows, and no more:
 
-The BPF program implements these hooks:
-- `ops.select_cpu()` -- NUMA-aware CPU selection
-- `ops.enqueue()` -- priority-based enqueue ordering
-- `ops.dispatch()` -- phase-aware dispatch
-- `ops.running()` / `ops.stopping()` -- phase timing
+- With every CPU busy, the kernel's own scheduler left this job a quarter
+  of its speed. With the policy on it kept 95 to 98% of it, and its step
+  times stayed as even as on an idle machine.
+- Marking the background `CPUWeight=idle` by hand comes close (92%), with
+  a longer tail of slow steps. What the policy adds is that nothing else
+  has to be marked: every `zernel run` is given the CPU first, whoever
+  started the other work.
+- The background kept about three quarters of the work it got done
+  without the policy, in both cases.
+- On an idle machine the policy cost nothing measurable here (97%, inside
+  the spread between repetitions).
 
-> **Note**: Full BPF implementation requires the `bpf` Cargo feature and Linux 6.12+. The userspace logic works on any platform for development and testing.
+One job, one virtual machine, a synthetic background. It says nothing yet
+about GPU training (where the CPU feeds the GPU), real background work,
+other processors, or machines with several NUMA nodes.
+
+## What it does not do
+
+- It knows nothing about GPUs. It does not detect phases of training,
+  change GPU clocks or power, or read GPU use.
+- It has been measured on CPU training only, in a virtual machine. Not on a
+  GPU machine, not on a machine with more than one NUMA node, and not on
+  processors with performance and efficiency cores, where it does nothing
+  special.
+- Training across several machines is not part of it.
+
+## Before this
+
+Earlier builds shipped a `zernel-scheduler` that was enabled at boot but
+had never run as a sched_ext scheduler: the image's kernel had no
+sched_ext and the BPF part was not built. On a machine with an NVIDIA
+driver it would also have set GPU clocks and capped every CPU at 1.2 GHz.
+It was removed. An update from such a build switches the service off.

@@ -632,6 +632,7 @@ mod tests {
             script_path: None,
             script_sha256: Some("ab".repeat(32)),
             git_dirty: Some(true),
+            ..Default::default()
         }
     }
 

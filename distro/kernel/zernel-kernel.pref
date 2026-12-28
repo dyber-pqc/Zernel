@@ -1,0 +1,9 @@
+# Only the kernel, its tools and linux-base, the package the kernel needs a
+# newer version of, come from the backports suite. They are raised to the
+# priority of the release itself, so the newer version wins; everything
+# else from backports stays at its default of 100 and is never installed
+# unless asked for. The kernel there is signed by the base distribution,
+# like the release's own, so Secure Boot works the same.
+Package: src:linux src:linux-signed-amd64 src:linux-base
+Pin: release n=trixie-backports
+Pin-Priority: 500

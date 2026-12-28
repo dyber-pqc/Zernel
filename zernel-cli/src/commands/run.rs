@@ -1,5 +1,6 @@
 // Copyright (C) 2026 Dyber, Inc. — Proprietary
 
+use crate::commands::sched;
 use crate::experiments::store::{Experiment, ExperimentStatus, ExperimentStore};
 use crate::experiments::tracker::{self, MetricExtractor};
 use crate::experiments::{context, outputs, params, process, series, usage};
@@ -53,11 +54,27 @@ pub async fn run(script: &str, args: &[String]) -> Result<()> {
     std::fs::create_dir_all(&run_dir)
         .with_context(|| format!("cannot create {}", run_dir.display()))?;
     process::mark(&run_dir).with_context(|| format!("cannot write to {}", run_dir.display()))?;
+    // The run goes in a systemd scope of its own when this user's service
+    // manager is there: Zernel's scheduling policy gives the processes of
+    // such scopes the CPU first (commands/sched.rs). Elsewhere it runs as
+    // any process does.
+    let possible = sched::run_scope().await;
+    let scope = (possible == sched::Scope::Possible).then(|| sched::scope_unit(&exp_id));
+    let policy_on = sched::Kernel::read().is_zernel_policy();
+    let cpu_scheduler = if scope.is_some() && policy_on {
+        "zernel"
+    } else {
+        "kernel"
+    };
+
     // Which folder this is and what the script is, byte for byte, for
     // whoever later asks which run wrote a checkpoint. A run goes ahead
     // without it.
     if let Ok(cwd) = std::env::current_dir() {
-        let _ = context::write(&run_dir, &context::capture(script, &cwd));
+        let mut context = context::capture(script, &cwd);
+        context.cpu_scheduler = Some(cpu_scheduler.into());
+        context.scope = scope.clone();
+        let _ = context::write(&run_dir, &context);
     }
 
     let experiment = Experiment {
@@ -79,6 +96,15 @@ pub async fn run(script: &str, args: &[String]) -> Result<()> {
     say(format_args!("  Experiment: {exp_id}"));
     say(format_args!("  Script:     {script}"));
     say(format_args!("  Tracking:   enabled"));
+    if cpu_scheduler == "zernel" {
+        say(format_args!(
+            "  CPU:        first, by Zernel's scheduling policy"
+        ));
+    } else if policy_on && possible == sched::Scope::WouldEndAtLogout {
+        say(format_args!(
+            "  CPU:        not first: without lingering (loginctl enable-linger) a run of an SSH login is not given a scope of its own"
+        ));
+    }
     say(format_args!(""));
 
     // Asked for before the script starts, so that a Ctrl+C at any moment
@@ -89,7 +115,21 @@ pub async fn run(script: &str, args: &[String]) -> Result<()> {
     let start = Instant::now();
     let started_at = std::time::SystemTime::now();
 
-    let spawned = tokio::process::Command::new(&python)
+    // In a scope, systemd-run makes the scope, puts itself in it and then
+    // becomes Python: the process started here is still the script's.
+    let mut command = match &scope {
+        Some(unit) => {
+            let mut c = tokio::process::Command::new("systemd-run");
+            c.args(["--user", "--scope", "--quiet", "--collect"])
+                .arg(format!("--unit={unit}"))
+                .arg(format!("--description=Zernel run {exp_id}"))
+                .arg("--")
+                .arg(&python);
+            c
+        }
+        None => tokio::process::Command::new(&python),
+    };
+    let spawned = command
         .arg(script)
         .args(args)
         // Python holds back what it prints to a pipe until several

@@ -6596,17 +6596,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "criterion",
- "libbpf-cargo",
- "libbpf-rs",
- "proptest",
- "serde",
  "serde_json",
  "tempfile",
- "tokio",
- "toml",
- "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]

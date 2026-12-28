@@ -78,6 +78,9 @@ The options of zernel come before the script; what follows it is the script's.")
     /// Machines to run on over SSH: the hosts of ~/.ssh/config
     #[command(subcommand)]
     Machine(commands::machine::MachineCommands),
+    /// Zernel's CPU scheduling policy, which gives runs the CPU first: status, on, off
+    #[command(subcommand)]
+    Sched(commands::sched::SchedCommands),
     /// Full-screen view of what zerneld reports about this machine's GPUs
     Watch {
         /// Show built-in, invented figures instead of this machine's
@@ -250,6 +253,7 @@ async fn run() -> Result<()> {
             (None, _, None) => Err(anyhow::anyhow!("name the script to run")),
         },
         Commands::Machine(cmd) => commands::machine::run(cmd).await,
+        Commands::Sched(cmd) => commands::sched::run(cmd).await,
         Commands::Watch { demo } => commands::watch::run(demo).await,
         Commands::Doctor => commands::doctor::run().await,
         Commands::Gpu(cmd) => commands::gpu::run(cmd).await,

@@ -30,6 +30,14 @@ pub struct Context {
     /// Nothing where the folder is not a git checkout.
     #[serde(default)]
     pub git_dirty: Option<bool>,
+    /// What scheduled the CPUs when the run started: "zernel" when
+    /// Zernel's policy was on and the run had a scope of its own for it,
+    /// "kernel" otherwise. Nothing for runs from before this was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_scheduler: Option<String>,
+    /// The systemd scope the run's processes were in, if it had one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 }
 
 /// What can be told about a run of `script` started in `cwd`.
@@ -47,6 +55,8 @@ pub fn capture(script: &str, cwd: &Path) -> Context {
         script_path: script_path.map(|p| p.display().to_string()),
         script_sha256,
         git_dirty: git_dirty(&cwd),
+        cpu_scheduler: None,
+        scope: None,
     }
 }
 
@@ -132,6 +142,7 @@ mod tests {
             script_path: Some("/work/project/train.py".into()),
             script_sha256: Some("ab".repeat(32)),
             git_dirty: Some(true),
+            ..Default::default()
         };
         write(tmp.path(), &context).unwrap();
         assert_eq!(read(tmp.path()), Some(context));
