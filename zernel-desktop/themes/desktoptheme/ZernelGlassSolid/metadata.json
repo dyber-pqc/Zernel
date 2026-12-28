@@ -1,0 +1,17 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Dyber, Inc."
+            }
+        ],
+        "Category": "",
+        "Description": "The Zernel panel, popups and task buttons in solid tints, for reduced transparency",
+        "Id": "ZernelGlassSolid",
+        "License": "GPL-2.0",
+        "Name": "Zernel Glass (solid)",
+        "Version": "0.2",
+        "Website": "https://dyber.org"
+    },
+    "X-Plasma-API": "5.0"
+}

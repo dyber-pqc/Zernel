@@ -1,0 +1,68 @@
+Source: zernel-desktop
+Section: kde
+Priority: optional
+Maintainer: "Dyber, Inc." <engineering@dyber.org>
+Build-Depends: debhelper-compat (= 13), librsvg2-bin
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://dyber.org
+Vcs-Browser: https://github.com/dyber-pqc/Zernel
+Vcs-Git: https://github.com/dyber-pqc/Zernel.git
+
+Package: zernel-desktop-theme
+Architecture: all
+Multi-Arch: foreign
+Depends: ${misc:Depends}
+Recommends: breeze, breeze-icon-theme, fonts-b612, fonts-selawik,
+ plasma-desktoptheme, qt-style-kvantum
+Description: Zernel Lattice Glass theme for KDE Plasma
+ The look of the Zernel desktop, powered by Dyber: the Lattice Glass and
+ Obsidian color schemes, the Zernel Lattice wallpaper, the Zernel Lattice
+ Glass global theme with its panel layouts and login splash, the Zernel
+ Glass widget style for Qt applications (a theme for the Kvantum style),
+ the Zernel mark and launcher orb, and icons for the Dyber apps and
+ hardware.
+ .
+ Installing this package makes the theme available. It becomes the default
+ for new users when zernel-desktop-settings is installed.
+
+Package: zernel-plasma-widgets
+Architecture: all
+Multi-Arch: foreign
+Depends: ${misc:Depends}, dbus-bin, libkf6config-bin, plasma-desktop,
+ plasma-workspace, qml6-module-org-kde-coreaddons,
+ qml6-module-org-kde-kcmutils, qml6-module-org-kde-plasma-plasma5support,
+ qml6-module-qtcore
+Description: Zernel widgets for KDE Plasma
+ Plasma widgets for the Zernel desktop, powered by Dyber.
+ .
+ Zernel Launcher is the menu behind the orb, in a two-column Classic and a
+ centered Modern layout. The package also holds the two taskbar styles and
+ the zernel-taskbar-style command that switches between them.
+ .
+ Zernel Window Bar is the row of window buttons on the Classic taskbar, and
+ Zernel Thumbnail Grid is the Alt+Tab window switcher. They are Plasma's
+ task manager and KWin's thumbnail grid with titles shown as "Program:
+ Document". Both are built on the machine from the ones Plasma and KWin
+ have installed, and rebuilt whenever those are upgraded.
+ .
+ Zernel GPU Monitor shows NVIDIA GPU utilization, temperature and memory
+ in the panel. It reads nvidia-smi and reports "No NVIDIA GPU detected"
+ when no GPU or driver is present.
+
+Package: zernel-desktop-settings
+Architecture: all
+Depends: ${misc:Depends}, dbus-bin, fontconfig, fonts-b612, fonts-noto-core,
+ fonts-selawik, fonts-titillium-web, kwin-wayland | kwin-x11,
+ libkf6config-bin, plasma-desktoptheme, qt-style-kvantum, xdg-utils,
+ zernel-desktop-theme (= ${source:Version}),
+ zernel-plasma-widgets (= ${source:Version})
+Description: Zernel desktop default settings
+ System-wide defaults that give every new user the Zernel desktop, powered
+ by Dyber: the Zernel Lattice Glass global theme and colors, the Zernel
+ Glass widget style, Selawik as the interface font, Titillium Web as the
+ display font, B612 Mono as the monospace font, and blur behind translucent
+ panels and popups.
+ .
+ Users can change any of these in System Settings. Their own choices take
+ precedence over the defaults in this package.

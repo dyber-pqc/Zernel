@@ -1,0 +1,96 @@
+Source: zernel-programs
+Section: admin
+Priority: optional
+Maintainer: "Dyber, Inc." <engineering@dyber.org>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://dyber.org
+Vcs-Browser: https://github.com/dyber-pqc/Zernel
+Vcs-Git: https://github.com/dyber-pqc/Zernel.git
+
+Package: zernel-cli
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}, libssl3t64 (>= 3.5)
+Recommends: python3, python3-venv, openssh-client
+Suggests: rsync
+Description: Zernel command line: runs, models, data and post-quantum signing
+ The zernel command: run a training script as a recorded experiment, read
+ and compare the runs, save models with their origin and sign them with
+ ML-DSA, summarise data files, install ML tools for the user who asks,
+ and serve what was recorded to an assistant (zernel mcp).
+ .
+ Its signatures and encryption (zernel pqc) are ML-DSA and ML-KEM from
+ OpenSSL, which has them from version 3.5 on: the package needs that
+ version and is not installable on a system with an older OpenSSL.
+ Python runs the training scripts, and python3-venv lets zernel install
+ put ML tools into an environment of the user's. ssh reaches other
+ machines (zernel machine, zernel run --on), and rsync, where both ends
+ have it, copies only what changed.
+
+Package: zerneld
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: Zernel daemon that reports GPU telemetry
+ zerneld reports what the NVIDIA driver says about the GPUs of this
+ machine to zernel and ML Studio. Without the NVIDIA driver it reports
+ that there is nothing to report.
+
+Package: zernel-auto-updates
+Architecture: all
+Depends: ${misc:Depends}, unattended-upgrades
+Description: Zernel: install security updates by themselves
+ Looks for updates every day and installs the base system's security
+ updates and Zernel's (the suite of Zernel's repository labelled
+ Zernel-Security) with unattended-upgrades. It does not restart the
+ machine.
+
+Package: zernel-firewall
+Architecture: all
+Depends: ${misc:Depends}, nftables
+Description: Zernel firewall: inbound connections only for SSH and what is allowed
+ Drops connections from other machines except SSH, replies to this
+ machine's own connections, ICMP and the DHCP client. Further ports are
+ allowed with `zernel secure firewall allow`, which writes them to
+ /etc/zernel/firewall.d. Its rules are in a table of their own, and rules
+ that other programs add are left alone. Ports that Docker publishes for
+ containers are forwarded past it.
+
+Package: zernel-scheduler
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}, zernel-scx-layered (= ${binary:Version})
+Description: Zernel CPU scheduling policy for training runs
+ Gives the training runs started with `zernel run` the CPU first when the
+ machine is busy, and keeps a share for everything else. It runs the
+ sched_ext scheduler scx_layered with Zernel's layers, and needs a kernel
+ with sched_ext. It is off until switched on with `zernel sched on`.
+
+Package: zernel-scx-layered
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: scx_layered, the sched_ext scheduler of the Zernel policy
+ scx_layered from the sched-ext project, built unchanged from its release.
+ It is installed in /usr/libexec/zernel, where zernel-scheduler starts it.
+
+Package: zernel-pqcd
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}, dbus, polkitd
+Description: Zernel post-quantum readiness daemon
+ zernel-pqcd scans this machine's SSH, TLS, certificates and keys for
+ cryptography a quantum computer could break, and applies the fixes that
+ can be taken out again. It is started over D-Bus when it is asked, and
+ polkit decides who may read its report and who may apply a fix.
+
+Package: zernel-dashboard
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: Zernel web dashboard
+ A dashboard of zerneld's telemetry in a browser. Its service is not
+ started unless it is enabled.
+
+Package: zernel-readiness-center
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}, zernel-pqcd
+Description: Zernel Quantum Readiness Center
+ The console of zernel-pqcd: what on this machine a quantum computer could
+ break, a score, and the fixes it offers, each with a way back.

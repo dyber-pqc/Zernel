@@ -1,0 +1,34 @@
+#!/bin/sh
+# Give the editor under Zernel ML Studio its name, or give VSCodium's back.
+# Copyright (C) 2026 Dyber, Inc.
+#
+#   name-editor           the About box and the window say Zernel ML Studio
+#   name-editor --undo    they say VSCodium again
+#
+# The editor takes its long name from product.json. Only that name is
+# changed. The short name stays VSCodium: the editor keeps its settings
+# in a folder named after it (~/.config/VSCodium), and the desktop matches
+# its windows to the launcher by it.
+#
+# An update of VSCodium brings a new product.json, so the package runs
+# this again whenever the editor changes (debian/zernel-ml-studio.triggers).
+# It never fails an installation: at worst the About box says VSCodium.
+
+PRODUCT=/usr/share/codium/resources/app/product.json
+NAME="Zernel ML Studio"
+if [ "$1" = "--undo" ]; then
+    NAME="VSCodium"
+fi
+
+[ -f "$PRODUCT" ] || exit 0
+grep -q '"nameLong"' "$PRODUCT" || exit 0
+
+# Written beside it, then moved over it: the editor never reads half a file.
+TEMP="$PRODUCT.zernel-new"
+sed -E "s/(\"nameLong\"[[:space:]]*:[[:space:]]*)\"[^\"]*\"/\1\"$NAME\"/" "$PRODUCT" > "$TEMP" || {
+    rm -f "$TEMP"
+    exit 0
+}
+chmod 0644 "$TEMP"
+mv "$TEMP" "$PRODUCT"
+exit 0

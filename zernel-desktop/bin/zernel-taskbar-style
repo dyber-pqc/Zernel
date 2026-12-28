@@ -1,0 +1,69 @@
+#!/bin/sh
+# zernel-taskbar-style: switch the Zernel taskbar between its two styles.
+# Copyright (C) 2026 Dyber, Inc.
+#
+# Usage: zernel-taskbar-style classic|modern [--float]
+#        zernel-taskbar-style status
+#
+#   classic   Classic Glass: orb at the left, labeled windows, 48 px
+#   modern    Modern Centered: centered launcher and icons, 56 px
+#   --float   let the taskbar float clear of the screen edges
+#
+# The taskbar is rebuilt from its layout template
+# (org.dyber.zernel.taskbar.<style>), so widgets added to it by hand are
+# not kept. Other panels and the desktop are left alone.
+set -eu
+
+usage() {
+    sed -n '5,10p' "$0" | cut -c3-
+}
+
+style=${1:-}
+float=false
+[ "${2:-}" = "--float" ] && float=true
+
+case "$style" in
+    classic|modern) ;;
+    status)
+        kreadconfig6 --file zernelrc --group Taskbar --key style --default classic
+        exit 0
+        ;;
+    *)
+        usage
+        exit 2
+        ;;
+esac
+
+# Plasma's desktop scripting: remove the panel that holds the Zernel
+# launcher, then add the requested one.
+script="
+var all = panels();
+for (var i = all.length - 1; i >= 0; i--) {
+    var widgets = all[i].widgets();
+    for (var j = 0; j < widgets.length; j++) {
+        if (widgets[j].type === 'org.dyber.zernel.launcher') {
+            all[i].remove();
+            break;
+        }
+    }
+}
+loadTemplate('org.dyber.zernel.taskbar.$style');
+all = panels();
+for (var k = 0; k < all.length; k++) {
+    var added = all[k].widgets();
+    for (var m = 0; m < added.length; m++) {
+        if (added[m].type === 'org.dyber.zernel.launcher') {
+            all[k].floating = $float;
+        }
+    }
+}
+"
+
+if ! dbus-send --session --print-reply --dest=org.kde.plasmashell /PlasmaShell \
+        org.kde.PlasmaShell.evaluateScript "string:$script" > /dev/null; then
+    echo "zernel-taskbar-style: could not reach the Plasma shell" >&2
+    exit 1
+fi
+
+kwriteconfig6 --file zernelrc --group Taskbar --key style "$style"
+kwriteconfig6 --file zernelrc --group Taskbar --key floating "$float"

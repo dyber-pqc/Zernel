@@ -1,0 +1,18 @@
+{
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Dyber, Inc."
+            }
+        ],
+        "Category": "",
+        "Description": "Zernel Lattice Glass desktop, powered by Dyber",
+        "Id": "org.dyber.zernel.lattice",
+        "License": "GPL-2.0",
+        "Name": "Zernel Lattice Glass",
+        "Version": "0.1",
+        "Website": "https://dyber.org"
+    },
+    "X-Plasma-APIVersion": "2"
+}

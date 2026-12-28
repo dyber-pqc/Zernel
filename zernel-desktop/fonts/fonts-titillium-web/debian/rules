@@ -1,0 +1,8 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+# Ship the upstream binaries byte for byte: refuse to build if any changed.
+execute_before_dh_auto_build:
+	sha256sum --check --strict SHA256SUMS

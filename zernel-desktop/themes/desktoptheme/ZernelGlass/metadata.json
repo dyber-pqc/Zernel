@@ -1,0 +1,17 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Dyber, Inc."
+            }
+        ],
+        "Category": "",
+        "Description": "Zernel glass panel, popups and task buttons, powered by Dyber",
+        "Id": "ZernelGlass",
+        "License": "GPL-2.0",
+        "Name": "Zernel Glass",
+        "Version": "0.2",
+        "Website": "https://dyber.org"
+    },
+    "X-Plasma-API": "5.0"
+}

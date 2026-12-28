@@ -1,0 +1,8 @@
+Zernel look for the editor
+Copyright (C) 2026 Dyber, Inc. All rights reserved.
+
+This package is part of Zernel and is covered by the Zernel Enterprise
+License. The text of that license is the file LICENSE-ENTERPRISE in the
+Zernel repository: https://github.com/dyber-pqc/Zernel
+
+For licensing inquiries, contact: licensing@dyber.org

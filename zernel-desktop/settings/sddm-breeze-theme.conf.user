@@ -1,0 +1,6 @@
+# Zernel login screen: lattice background on the Breeze greeter, until the
+# Zernel SDDM theme exists (Phase 7).
+[General]
+background=/usr/share/wallpapers/ZernelLattice/contents/images/1920x1080.png
+type=image
+color=#062640

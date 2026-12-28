@@ -1,0 +1,52 @@
+#!/bin/sh
+# After the files of this package are gone: give VSCodium back its
+# launcher, its pictures and its name.
+set -e
+
+LAUNCHER=/usr/share/applications/com.visualstudio.CodeOSS.desktop
+ICON=/usr/share/codium/resources/app/resources/linux/code.png
+LETTERPRESS=""
+for dir in /usr/share/codium/resources/app/out/media /usr/share/codium/resources/app/out/vs/workbench/browser/parts/editor/media; do
+    for variant in light dark hcLight hcDark; do
+        LETTERPRESS="$LETTERPRESS $dir/letterpress-$variant.svg"
+    done
+done
+# The small picture at the start of the title bar, also in two places.
+TITLE_ICONS="/usr/share/codium/resources/app/out/media/code-icon.svg /usr/share/codium/resources/app/out/vs/workbench/browser/media/code-icon.svg"
+PRODUCT=/usr/share/codium/resources/app/product.json
+
+case "$1" in
+    remove | purge | abort-install)
+        # A purge after a remove finds them taken out already.
+        for file in "$LAUNCHER" "$ICON" $LETTERPRESS $TITLE_ICONS; do
+            if [ "$(dpkg-divert --listpackage "$file")" = zernel-ml-studio ]; then
+                dpkg-divert --package zernel-ml-studio --remove --rename --divert "$file.vscodium" "$file"
+            fi
+        done
+        # The script that names the editor is gone with this package: put
+        # VSCodium's name back the same way.
+        if [ -f "$PRODUCT" ]; then
+            if sed -E 's/("nameLong"[[:space:]]*:[[:space:]]*)"[^"]*"/\1"VSCodium"/' "$PRODUCT" > "$PRODUCT.zernel-new"; then
+                chmod 0644 "$PRODUCT.zernel-new"
+                mv "$PRODUCT.zernel-new" "$PRODUCT"
+            else
+                rm -f "$PRODUCT.zernel-new"
+            fi
+        fi
+        ;;
+esac
+
+# Purged: take out VSCodium's source if this package wrote it and nobody
+# changed it since (postinst). A source set up by VSCodium's own
+# instructions stays.
+if [ "$1" = purge ]; then
+    SOURCE=/etc/apt/sources.list.d/vscodium.sources
+    STATE=/var/lib/zernel-ml-studio/vscodium.sources.md5
+    if [ -f "$SOURCE" ] && [ -f "$STATE" ] &&
+        [ "$(md5sum < "$SOURCE" | cut -d' ' -f1)" = "$(cat "$STATE")" ]; then
+        rm -f "$SOURCE"
+    fi
+    rm -rf /var/lib/zernel-ml-studio
+fi
+
+#DEBHELPER#

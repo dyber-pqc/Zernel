@@ -27,6 +27,8 @@ pub enum ExperimentStatus {
     Done,
     Failed,
     Queued,
+    /// Stopped before it finished: by Ctrl+C, a closed terminal or a signal.
+    Interrupted,
 }
 
 impl std::fmt::Display for ExperimentStatus {
@@ -36,6 +38,7 @@ impl std::fmt::Display for ExperimentStatus {
             Self::Done => write!(f, "Done"),
             Self::Failed => write!(f, "Failed"),
             Self::Queued => write!(f, "Queued"),
+            Self::Interrupted => write!(f, "Interrupted"),
         }
     }
 }

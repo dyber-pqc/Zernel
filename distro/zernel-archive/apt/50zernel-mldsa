@@ -1,0 +1,6 @@
+// After every apt update that succeeded: check the ML-DSA signature of
+// Zernel's repository index, and drop the index when it does not hold.
+// Added by the zernel-archive package. When that package was removed but
+// not purged, this file stays, and says that the index was checked with
+// Ed25519 only, until the repository's source is taken out too.
+APT::Update::Post-Invoke-Success { "if [ -x /usr/lib/zernel-archive/check-mldsa ]; then /usr/lib/zernel-archive/check-mldsa; elif ls /var/lib/apt/lists/apt.dyber.org_* > /dev/null 2>&1; then echo 'Zernel: zernel-archive is not installed, so the index of apt.dyber.org was checked with its Ed25519 signature only, not with ML-DSA.' >&2; fi"; };

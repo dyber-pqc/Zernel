@@ -1,0 +1,59 @@
+#!/bin/sh
+set -e
+
+SHARE=/usr/share/zernel-release
+STATE=/var/lib/zernel-release
+
+md5() {
+    md5sum "$1" | cut -d' ' -f1
+}
+
+# The checksum base-files recorded for one of its configuration files.
+stock_conffile_md5() {
+    dpkg-query -W -f='${Conffiles}\n' base-files 2>/dev/null |
+        awk -v file="$1" '$1 == file { print $2 }'
+}
+
+# adopt <target> <name> <stock-md5>
+# Put the Zernel text in place of <target>, but only while it still holds
+# the stock text or the text an earlier version of this package wrote.
+# A file the administrator has edited is left alone.
+adopt() {
+    target=$1
+    name=$2
+    stock=$3
+    if [ -e "$target" ]; then
+        current=$(md5 "$target")
+        ours=$(cat "$STATE/$name.md5" 2>/dev/null || true)
+        if [ "$current" != "$ours" ] && [ "$current" != "$stock" ]; then
+            return 0
+        fi
+        if [ "$current" = "$stock" ]; then
+            cp -p "$target" "$STATE/$name.orig"
+        fi
+    fi
+    cp "$SHARE/$name" "$target"
+    md5 "$target" > "$STATE/$name.md5"
+}
+
+if [ "$1" = configure ]; then
+    mkdir -p "$STATE"
+
+    adopt /etc/issue issue "$(stock_conffile_md5 /etc/issue)"
+    adopt /etc/issue.net issue.net "$(stock_conffile_md5 /etc/issue.net)"
+    if [ -e /usr/share/base-files/motd ]; then
+        adopt /etc/motd motd "$(md5 /usr/share/base-files/motd)"
+    else
+        adopt /etc/motd motd ""
+    fi
+
+    # dpkg vendor: Zernel, derived from Debian (see /etc/dpkg/origins/zernel).
+    # The vendor it replaces is remembered for postrm.
+    vendor=$(readlink /etc/dpkg/origins/default 2>/dev/null || true)
+    if [ -n "$vendor" ] && [ "$vendor" != zernel ]; then
+        printf '%s\n' "$vendor" > "$STATE/origins-default"
+    fi
+    ln -sfn zernel /etc/dpkg/origins/default
+fi
+
+#DEBHELPER#

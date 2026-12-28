@@ -1,0 +1,12 @@
+zernel-desktop (0.1.0) unstable; urgency=medium
+
+  * Initial release: Phase 1 of the Zernel Plasma desktop.
+  * zernel-desktop-theme: Lattice Glass and Obsidian color schemes, Zernel
+    Lattice wallpaper, lattice orb launcher icon, Zernel Lattice Glass
+    global theme with the Classic Glass panel layout.
+  * zernel-plasma-widgets: Zernel GPU Monitor, ported from the GNOME Shell
+    extension zernel-gpu-indicator.
+  * zernel-desktop-settings: system defaults for theme, colors, fonts and
+    blur.
+
+ -- "Dyber, Inc." <engineering@dyber.org>  Mon, 09 Nov 2026 20:00:00 +0000

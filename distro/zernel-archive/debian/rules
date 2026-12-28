@@ -1,0 +1,13 @@
+#!/usr/bin/make -f
+# The repository's password is not in this package, nor in the source
+# tree: a .deb stays in apt's download cache, which every user can read.
+# The image build writes /etc/apt/auth.conf.d/zernel.conf (root only)
+# itself, and on another system a person adds it by hand
+# (docs/install-on-debian-ubuntu.md).
+
+%:
+	dh $@
+
+execute_after_dh_fixperms:
+	find debian/zernel-archive/etc debian/zernel-archive/usr/share -type f -exec chmod 0644 {} +
+	chmod 0755 debian/zernel-archive/usr/lib/zernel-archive/check-mldsa

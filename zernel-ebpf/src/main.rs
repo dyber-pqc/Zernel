@@ -9,6 +9,7 @@
 // Loads eBPF probes, consumes events from ring buffers, aggregates metrics,
 // and exposes them via Prometheus endpoint and WebSocket for the CLI IDE.
 
+mod access;
 mod aggregation;
 mod alerts;
 mod consumers;
@@ -22,16 +23,17 @@ mod prefetch;
 mod simulator;
 mod websocket_server;
 
-use aggregation::AggregatedMetrics;
+use aggregation::{AggregatedMetrics, Source};
 use anyhow::Result;
 use clap::Parser;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use tracing::info;
+use tracing::{info, warn};
 
 #[derive(Parser)]
 #[command(name = "zerneld")]
-#[command(about = "Zernel eBPF Observability Daemon")]
+#[command(about = "Zernel GPU telemetry daemon")]
 #[command(version)]
 struct Args {
     /// Prometheus metrics HTTP port
@@ -42,33 +44,42 @@ struct Args {
     #[arg(long, default_value = "9092", env = "ZERNEL_WS_PORT")]
     ws_port: u16,
 
+    /// Address to listen on. Anything other than 127.0.0.1 or ::1 needs
+    /// --token-file, and other machines must then present the token
+    #[arg(long, default_value = "127.0.0.1", env = "ZERNEL_LISTEN")]
+    listen: std::net::IpAddr,
+
+    /// File whose first line is the token other machines must present
+    /// (24 characters or more, not readable by other users)
+    #[arg(long, env = "ZERNEL_TOKEN_FILE")]
+    token_file: Option<std::path::PathBuf>,
+
     /// WebSocket push interval in milliseconds
     #[arg(long, default_value = "1000", env = "ZERNEL_PUSH_INTERVAL_MS")]
     push_interval_ms: u64,
 
-    /// Force simulated telemetry (ignore BPF and nvidia-smi)
+    /// Serve invented figures instead of this machine's, for developing
+    /// against. Every output is then labelled as simulated
     #[arg(long)]
     simulate: bool,
 }
 
-/// Telemetry source selection result.
-#[derive(Debug, Clone, Copy)]
-enum TelemetrySource {
-    /// Real BPF ring buffer events from kernel probes.
-    Bpf,
-    /// nvidia-smi + /proc polling (no BPF, but real GPU data).
-    NvidiaSmi,
-    /// Fully simulated data for development/demos.
-    Simulator,
-}
-
-impl std::fmt::Display for TelemetrySource {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Bpf => write!(f, "BPF"),
-            Self::NvidiaSmi => write!(f, "nvidia-smi"),
-            Self::Simulator => write!(f, "simulator"),
-        }
+/// Where the figures come from.
+///
+/// Invented data is served only when it is asked for. A machine without
+/// the NVIDIA driver has no GPU telemetry, and the daemon says so: it
+/// used to fall back to the simulator there, and a machine with no GPU
+/// reported four of them.
+///
+/// The eBPF probes are not a source. Nothing loads them yet (see
+/// `loader.rs`), so they are never the answer here.
+fn select_source(simulate: bool, nvidia_smi: bool) -> Source {
+    if simulate {
+        Source::Simulator
+    } else if nvidia_smi {
+        Source::NvidiaSmi
+    } else {
+        Source::None
     }
 }
 
@@ -82,102 +93,75 @@ async fn main() -> Result<()> {
 
     info!("zerneld v{}", env!("CARGO_PKG_VERSION"));
 
-    // ============================================================
-    // Three-tier telemetry source selection:
-    //   1. BPF ring buffers (Linux 6.12+ with root)
-    //   2. nvidia-smi polling (any system with NVIDIA GPU)
-    //   3. Simulator (development/demo)
-    // ============================================================
+    // Refuse to listen beyond this machine without a token, before
+    // anything else starts.
+    let token = args
+        .token_file
+        .as_deref()
+        .map(access::read_token)
+        .transpose()?;
+    access::check_listen(args.listen, token.as_deref())?;
+    let access = access::Access::new(token);
 
-    let source = if args.simulate {
-        TelemetrySource::Simulator
-    } else {
-        // Try BPF first
-        let load_result = loader::load_all_probes().unwrap_or_else(|e| {
-            tracing::warn!("BPF probe loading failed: {e}");
-            loader::LoadResult {
-                status: loader::ProbeStatus::none(),
-            }
-        });
-
-        if load_result.status.active_count() > 0 {
-            info!(
-                active = load_result.status.active_count(),
-                "BPF probes loaded"
-            );
-            TelemetrySource::Bpf
-        } else if fallback::nvidia_smi_available() {
-            info!("BPF unavailable, using nvidia-smi fallback for real GPU metrics");
-            TelemetrySource::NvidiaSmi
-        } else {
-            info!("no BPF or nvidia-smi available, using simulator");
-            TelemetrySource::Simulator
-        }
-    };
-
+    let source = select_source(
+        args.simulate,
+        !args.simulate && fallback::nvidia_smi_available(),
+    );
     info!(source = %source, "telemetry source selected");
 
-    // Shared metrics state
-    let metrics = Arc::new(RwLock::new(AggregatedMetrics::default()));
+    // Shared metrics state. It carries the source, so that the metrics
+    // endpoint and the stream both say where their figures come from.
+    let metrics = Arc::new(RwLock::new(AggregatedMetrics {
+        source,
+        ..AggregatedMetrics::default()
+    }));
 
-    // Start the appropriate telemetry provider
     match source {
-        TelemetrySource::Bpf => {
-            // TODO: When full BPF skeleton loading is wired up, spawn ring
-            // buffer polling tasks here that read events and feed into metrics.
-            // For now, BPF is detected but we fall through to fallback behavior.
-            info!("BPF ring buffer polling active");
+        Source::NvidiaSmi => {
+            // This logs whether the eBPF probes are part of this build.
+            // Until something loads them, GPU memory read from nvidia-smi
+            // is all there is.
+            if let Err(e) = loader::load_all_probes() {
+                warn!("BPF probe loading failed: {e}");
+            }
             let fb_metrics = Arc::clone(&metrics);
             tokio::spawn(async move {
                 fallback::run_fallback(fb_metrics, 1000).await;
             });
         }
-        TelemetrySource::NvidiaSmi => {
-            let fb_metrics = Arc::clone(&metrics);
-            tokio::spawn(async move {
-                fallback::run_fallback(fb_metrics, 1000).await;
-            });
-        }
-        TelemetrySource::Simulator => {
+        Source::Simulator => {
+            warn!("serving INVENTED figures (--simulate). They do not describe this machine, and every output is labelled source=simulator");
             let sim_metrics = Arc::clone(&metrics);
             tokio::spawn(async move {
                 simulator::run_simulator(sim_metrics, 500).await;
             });
         }
+        Source::None => {
+            warn!("no NVIDIA driver found: nvidia-smi is missing or reports no GPU. There is no GPU telemetry to serve, and none is made up. Restart zerneld once the driver is installed");
+        }
     }
 
-    // Alert engine
-    let alert_metrics = Arc::clone(&metrics);
-    let alert_engine = alerts::AlertEngine::new(vec![alerts::AlertRule {
-        name: "gpu_oom_warning".into(),
-        metric: "gpu_memory_used_pct".into(),
-        threshold: 95.0,
-        comparison: alerts::Comparison::GreaterThan,
-        action: alerts::AlertAction::Log,
-    }]);
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(5));
-        loop {
-            interval.tick().await;
-            let m = alert_metrics.read().await;
-            for gpu in m.gpu_memory.values() {
-                if gpu.peak_bytes > 0 {
-                    let used_pct = gpu.current_bytes as f64 / gpu.peak_bytes as f64 * 100.0;
-                    alert_engine.evaluate("gpu_memory_used_pct", used_pct);
-                }
-            }
-        }
-    });
+    // Alerts are about this machine. They are not raised from invented
+    // figures, which sit above the threshold all the time.
+    if source == Source::NvidiaSmi {
+        spawn_alerts(Arc::clone(&metrics));
+    }
 
     // Start servers
-    let metrics_srv = metrics_server::MetricsServer::new(Arc::clone(&metrics), args.metrics_port);
+    let metrics_srv = metrics_server::MetricsServer::new(
+        Arc::clone(&metrics),
+        SocketAddr::new(args.listen, args.metrics_port),
+        access.clone(),
+    );
     let ws_srv = websocket_server::WebSocketServer::new(
         Arc::clone(&metrics),
-        args.ws_port,
+        SocketAddr::new(args.listen, args.ws_port),
         args.push_interval_ms,
+        access,
     );
 
     info!(
+        listen = %args.listen,
         metrics_port = args.metrics_port,
         ws_port = args.ws_port,
         source = %source,
@@ -201,4 +185,43 @@ async fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Warn in the log when a GPU's memory is nearly full.
+fn spawn_alerts(metrics: Arc<RwLock<AggregatedMetrics>>) {
+    let alert_engine = alerts::AlertEngine::new(vec![alerts::AlertRule {
+        name: "gpu_oom_warning".into(),
+        metric: "gpu_memory_used_pct".into(),
+        threshold: 95.0,
+        comparison: alerts::Comparison::GreaterThan,
+        action: alerts::AlertAction::Log,
+    }]);
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(5));
+        loop {
+            interval.tick().await;
+            let m = metrics.read().await;
+            for gpu in m.gpu_memory.values() {
+                if gpu.peak_bytes > 0 {
+                    let used_pct = gpu.current_bytes as f64 / gpu.peak_bytes as f64 * 100.0;
+                    alert_engine.evaluate("gpu_memory_used_pct", used_pct);
+                }
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invented_data_is_only_served_when_asked_for() {
+        // The case that used to report four GPUs on a machine with none.
+        assert_eq!(select_source(false, false), Source::None);
+        assert_eq!(select_source(false, true), Source::NvidiaSmi);
+        assert_eq!(select_source(true, false), Source::Simulator);
+        // Asking for the simulator wins over a real GPU, and says so.
+        assert_eq!(select_source(true, true), Source::Simulator);
+    }
 }

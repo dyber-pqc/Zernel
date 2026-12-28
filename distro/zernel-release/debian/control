@@ -1,0 +1,26 @@
+Source: zernel-release
+Section: admin
+Priority: optional
+Maintainer: "Dyber, Inc." <engineering@dyber.org>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://dyber.org
+Vcs-Browser: https://github.com/dyber-pqc/Zernel
+Vcs-Git: https://github.com/dyber-pqc/Zernel.git
+
+Package: zernel-release
+Architecture: all
+Depends: ${misc:Depends}
+Description: Zernel release identity
+ Identifies the system as Zernel, powered by Dyber: /etc/os-release, the
+ login banners in /etc/issue and /etc/issue.net, the message of the day
+ and the dpkg vendor.
+ .
+ The base system's own identity files are kept aside with dpkg diversions
+ and are restored if this package is removed. Fields that other software
+ relies on to recognise a Debian-compatible system (ID_LIKE,
+ VERSION_CODENAME) are kept.
+ .
+ It installs only over Debian 13 and refuses any other system. Zernel's
+ tools on another Debian or Ubuntu system do not need it.

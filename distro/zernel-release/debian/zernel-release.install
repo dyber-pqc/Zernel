@@ -1,0 +1,5 @@
+files/os-release      usr/lib
+files/issue           usr/share/zernel-release
+files/issue.net       usr/share/zernel-release
+files/motd            usr/share/zernel-release
+files/origins/zernel  etc/dpkg/origins

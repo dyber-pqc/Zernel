@@ -72,15 +72,16 @@ pub enum OptimizeCommands {
 pub async fn run(cmd: OptimizeCommands) -> Result<()> {
     match cmd {
         OptimizeCommands::Precision { script } => run_precision(&script).await,
-        OptimizeCommands::BatchSize { model, seq_len, amp, gpu } => {
-            run_batch_size(&model, seq_len, amp, gpu).await
-        }
+        OptimizeCommands::BatchSize {
+            model,
+            seq_len,
+            amp,
+            gpu,
+        } => run_batch_size(&model, seq_len, amp, gpu).await,
         OptimizeCommands::Checkpoint { script, target_mem } => {
             run_checkpoint(&script, target_mem).await
         }
-        OptimizeCommands::DataPipeline { script, steps } => {
-            run_data_pipeline(&script, steps).await
-        }
+        OptimizeCommands::DataPipeline { script, steps } => run_data_pipeline(&script, steps).await,
         OptimizeCommands::Memory => run_memory().await,
         OptimizeCommands::Numa => run_numa().await,
         OptimizeCommands::Scan { script } => run_scan(script.as_deref()).await,
@@ -762,11 +763,13 @@ async fn run_auto(script: &str, output_path: &str) -> Result<()> {
             // Fallback: inline simple version
             println!("Generating optimized wrapper for {script}...");
             let original = std::fs::read_to_string(script)?;
-            let mut wrapper = format!("#!/usr/bin/env python3\n# Auto-optimized by Zernel\n");
+            let mut wrapper = String::from("#!/usr/bin/env python3\n# Auto-optimized by Zernel\n");
             wrapper.push_str("import torch, os\n");
             wrapper.push_str("torch.backends.cuda.matmul.allow_tf32 = True\n");
             wrapper.push_str("torch.backends.cudnn.allow_tf32 = True\n");
-            wrapper.push_str("os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')\n\n");
+            wrapper.push_str(
+                "os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')\n\n",
+            );
             wrapper.push_str("# Original script:\n");
             wrapper.push_str(&original);
             std::fs::write(output_path, &wrapper)?;

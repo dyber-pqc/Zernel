@@ -1,47 +1,35 @@
-# Zernel sched_ext ML Scheduler
+# Zernel CPU scheduling policy
 # Copyright (C) 2026 Dyber, Inc.
 #
-# Install: sudo cp zernel-scheduler.service /etc/systemd/system/
-# Enable:  sudo systemctl enable --now zernel-scheduler
+# Not enabled when installed. Switch it on with `zernel sched on` (or
+# systemctl enable --now zernel-scheduler) and off with `zernel sched off`.
+# It runs scx_layered with Zernel's layers (/usr/share/zernel/scheduler/
+# layers.json, or /etc/zernel/scheduler/layers.json if present). If it
+# stops, the kernel's own scheduler takes over again.
 #
-# Logs:    journalctl -u zernel-scheduler -f
-# Config:  /etc/zernel/scheduler.toml
+# Logs: journalctl -u zernel-scheduler
 
 [Unit]
-Description=Zernel sched_ext ML CPU Scheduler
+Description=Zernel CPU scheduling policy (sched_ext)
 Documentation=https://github.com/dyber-pqc/Zernel/blob/main/docs/scheduler.md
-After=network.target zerneld.service
-Wants=zerneld.service
+# Only on a kernel with sched_ext.
+ConditionPathExists=/sys/kernel/sched_ext
+# Not again and again: a scheduler the kernel keeps throwing out stays off.
+StartLimitIntervalSec=120
+StartLimitBurst=3
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/zernel-scheduler
-ExecReload=/bin/kill -HUP $MAINPID
+ExecStart=/usr/bin/zernel-scheduler
 Restart=on-failure
 RestartSec=5
-TimeoutStopSec=30
-
-# Environment
-Environment=ZERNEL_LOG=zernel_scheduler=info
-
-# sched_ext BPF requires elevated privileges
-AmbientCapabilities=CAP_SYS_ADMIN CAP_BPF CAP_PERFMON
-CapabilityBoundingSet=CAP_SYS_ADMIN CAP_BPF CAP_PERFMON
-
-# Memory locking for BPF maps
+# It runs as root: loading a sched_ext scheduler takes CAP_SYS_ADMIN and
+# CAP_BPF, and scx_layered reads every process's cgroup and statistics.
 LimitMEMLOCK=infinity
-
-# Security hardening
 ProtectHome=yes
-ProtectSystem=strict
-ReadWritePaths=/sys/kernel/debug /sys/kernel/tracing /sys/fs/bpf /etc/zernel
 PrivateTmp=yes
-NoNewPrivileges=no
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
-ProtectControlGroups=yes
-RestrictNamespaces=yes
-RestrictRealtime=yes
 RestrictSUIDSGID=yes
 SystemCallArchitectures=native
 

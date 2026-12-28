@@ -1,0 +1,14 @@
+# Zernel is built on Linux. Keep every text file LF, on every platform,
+# so shell scripts, live-build hooks and Debian packaging work when the
+# repository is checked out on Windows.
+* text=auto eol=lf
+
+*.ttf   binary
+*.otf   binary
+*.woff  binary
+*.woff2 binary
+*.png   binary
+*.jpg   binary
+*.ico   binary
+*.iso   binary
+*.deb   binary

@@ -19,16 +19,261 @@ pub enum SecureCommands {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Configure firewall for ML workloads (NCCL ports only)
+    /// Show the firewall, or allow a port or a network through it
     Firewall {
-        /// Dry run
-        #[arg(long)]
-        dry_run: bool,
+        #[command(subcommand)]
+        action: Option<FirewallAction>,
     },
     /// Enable audit logging
     Audit,
     /// Check for security updates
     Updates,
+}
+
+#[derive(Subcommand)]
+pub enum FirewallAction {
+    /// Let other machines connect to a port, or let one network connect to everything
+    Allow {
+        /// A port or a range, with /tcp (the default) or /udp: 8443, 29500-29600/tcp, 4791/udp.
+        /// Leave it out with --from to let that network connect to every port, as the
+        /// machines of one training run need
+        port: Option<String>,
+        /// Only from this address or network, such as 10.0.0.0/24
+        #[arg(long)]
+        from: Option<String>,
+        /// Show the rule without writing it
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Take back what allow let in
+    Remove {
+        /// The port as it was given to allow
+        port: Option<String>,
+        /// The network as it was given to allow
+        #[arg(long)]
+        from: Option<String>,
+        /// Show the rule without taking it out
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+/// Where `allow` writes its rules. zernel-firewall reads every *.rules file
+/// in the folder, one nftables rule per line, into the input chain of its
+/// table (distro/programs/firewall/zernel-firewall).
+const FIREWALL_RULES: &str = "/etc/zernel/firewall.d/zernel.rules";
+
+const RULES_HEADER: &str = "# Written by zernel secure firewall allow and remove.\n\
+# One nftables rule per line, in the input chain of table inet zernel.\n";
+
+/// The nftables rule that lets `port` (and only from `from`, if given) in.
+fn firewall_rule(port: Option<&str>, from: Option<&str>) -> Result<String> {
+    let mut parts = Vec::new();
+    if let Some(from) = from {
+        let (family, net) = parse_network(from)?;
+        parts.push(format!("{family} saddr {net}"));
+    }
+    if let Some(port) = port {
+        let (proto, ports) = parse_port(port)?;
+        parts.push(format!("{proto} dport {ports}"));
+    }
+    if parts.is_empty() {
+        anyhow::bail!("Name a port, a network with --from, or both.");
+    }
+    parts.push("accept".into());
+    Ok(parts.join(" "))
+}
+
+/// "8443", "8443/udp" or "29500-29600/tcp" as (protocol, ports).
+fn parse_port(text: &str) -> Result<(&'static str, String)> {
+    let (ports, proto) = match text.split_once('/') {
+        Some((ports, "tcp")) => (ports, "tcp"),
+        Some((ports, "udp")) => (ports, "udp"),
+        Some(_) => anyhow::bail!("{text}: the protocol is tcp or udp"),
+        None => (text, "tcp"),
+    };
+    let number = |p: &str| -> Result<u16> {
+        match p.parse::<u16>() {
+            Ok(n) if n > 0 => Ok(n),
+            _ => anyhow::bail!("{text}: a port is a number from 1 to 65535"),
+        }
+    };
+    match ports.split_once('-') {
+        Some((low, high)) => {
+            let (low, high) = (number(low)?, number(high)?);
+            if low >= high {
+                anyhow::bail!("{text}: the first port of a range comes before the last");
+            }
+            Ok((proto, format!("{low}-{high}")))
+        }
+        None => Ok((proto, number(ports)?.to_string())),
+    }
+}
+
+/// "10.0.0.5", "10.0.0.0/24" or "fd00::/8" as (nftables family, network).
+fn parse_network(text: &str) -> Result<(&'static str, String)> {
+    let (addr, prefix) = match text.split_once('/') {
+        Some((addr, prefix)) => (addr, Some(prefix)),
+        None => (text, None),
+    };
+    let ip: std::net::IpAddr = addr
+        .parse()
+        .map_err(|_| anyhow::anyhow!("{text}: not an address or a network such as 10.0.0.0/24"))?;
+    let (family, max) = if ip.is_ipv4() {
+        ("ip", 32)
+    } else {
+        ("ip6", 128)
+    };
+    match prefix {
+        Some(prefix) => match prefix.parse::<u8>() {
+            Ok(n) if n <= max => {
+                if n == 0 {
+                    anyhow::bail!(
+                        "{text} is every address: leave out --from to allow a port from everywhere"
+                    );
+                }
+                Ok((family, format!("{ip}/{n}")))
+            }
+            _ => anyhow::bail!("{text}: the length of the network is 0 to {max}"),
+        },
+        None => Ok((family, ip.to_string())),
+    }
+}
+
+/// The rules file with `rule` added (or taken out), and whether it changed.
+fn edit_rules(current: &str, rule: &str, add: bool) -> (String, bool) {
+    let mut lines: Vec<&str> = current
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .collect();
+    let present = lines.iter().any(|l| l.trim() == rule);
+    let changed = if add {
+        if !present {
+            lines.push(rule);
+        }
+        !present
+    } else {
+        lines.retain(|l| l.trim() != rule);
+        present
+    };
+    let mut text = RULES_HEADER.to_string();
+    for line in lines {
+        text.push_str(line.trim());
+        text.push('\n');
+    }
+    (text, changed)
+}
+
+fn firewall_active() -> bool {
+    Command::new("systemctl")
+        .args(["is-active", "--quiet", "zernel-firewall.service"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn firewall_installed() -> bool {
+    std::path::Path::new("/usr/lib/zernel-firewall/zernel-firewall").exists()
+}
+
+fn firewall_show() {
+    println!("Zernel Firewall");
+    println!("{}", "=".repeat(50));
+    if !firewall_installed() {
+        println!("The Zernel firewall is not installed: sudo apt-get install zernel-firewall");
+        return;
+    }
+    if firewall_active() {
+        println!("On: other machines can connect only to what is listed here.");
+    } else {
+        println!("Off: other machines can connect to every port something listens on.");
+        println!("Turn it on: sudo systemctl enable --now zernel-firewall");
+    }
+    println!();
+    println!("Always allowed:");
+    println!("  SSH (port 22), ICMP, the DHCP client, replies to this machine's own connections");
+    println!("Allowed with zernel secure firewall allow:");
+    let rules = std::fs::read_to_string(FIREWALL_RULES).unwrap_or_default();
+    let mut any = false;
+    for line in rules
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+    {
+        println!("  {}", line.trim());
+        any = true;
+    }
+    if !any {
+        println!("  nothing");
+    }
+    println!();
+    println!("Ports Docker publishes for containers are forwarded past this firewall.");
+    println!("Allow a port:    sudo zernel secure firewall allow 8443 --from 10.0.0.0/24");
+    println!("Allow a cluster: sudo zernel secure firewall allow --from 10.0.0.0/24");
+}
+
+fn firewall_change(
+    port: Option<String>,
+    from: Option<String>,
+    dry_run: bool,
+    add: bool,
+) -> Result<()> {
+    let rule = firewall_rule(port.as_deref(), from.as_deref())?;
+    let verb = if add { "allow" } else { "remove" };
+    if dry_run {
+        println!("Would {verb}: {rule}");
+        return Ok(());
+    }
+    if !firewall_installed() {
+        anyhow::bail!("The Zernel firewall is not installed: sudo apt-get install zernel-firewall");
+    }
+    let current = std::fs::read_to_string(FIREWALL_RULES).unwrap_or_default();
+    let (text, changed) = edit_rules(&current, &rule, add);
+    if !changed {
+        if add {
+            println!("Already allowed: {rule}");
+        } else {
+            println!("Not allowed before, so nothing to take out: {rule}");
+        }
+        return Ok(());
+    }
+    let path = std::path::Path::new(FIREWALL_RULES);
+    let write = || -> std::io::Result<()> {
+        std::fs::create_dir_all(path.parent().expect("the rules file is in a folder"))?;
+        let tmp = path.with_extension("rules.new");
+        std::fs::write(&tmp, &text)?;
+        std::fs::rename(&tmp, path)
+    };
+    if let Err(e) = write() {
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            anyhow::bail!(
+                "Changing the firewall needs an administrator: sudo zernel secure firewall {verb} ..."
+            );
+        }
+        return Err(e.into());
+    }
+    if add {
+        println!("Allowed: {rule}");
+    } else {
+        println!("Taken out: {rule}");
+    }
+    if firewall_active() {
+        let reloaded = Command::new("systemctl")
+            .args(["reload", "zernel-firewall.service"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !reloaded {
+            // Leave the file as it was, so the next start does not fail.
+            std::fs::write(path, edit_rules(&text, &rule, !add).0)?;
+            anyhow::bail!(
+                "The firewall did not take the rule, so it was not kept. See: journalctl -u zernel-firewall"
+            );
+        }
+        println!("In force now.");
+    } else {
+        println!("The firewall is off; this takes effect when it is turned on.");
+    }
+    Ok(())
 }
 
 fn run_check(_name: &str, cmd_name: &str, args: &[&str]) -> (bool, String) {
@@ -63,14 +308,14 @@ pub async fn run(cmd: SecureCommands) -> Result<()> {
                     });
 
                     if root_login {
-                        println!("  WARN: Root login enabled — disable with PermitRootLogin no");
+                        println!("  WARN: Root login enabled. Turn it off with PermitRootLogin no");
                         issues += 1;
                     } else {
                         println!("  OK: Root login disabled");
                     }
 
                     if password_auth {
-                        println!("  WARN: Password auth enabled — use key-based auth only");
+                        println!("  WARN: Password auth enabled. Use key-based auth only");
                         issues += 1;
                     } else {
                         println!("  OK: Key-based auth only");
@@ -85,11 +330,15 @@ pub async fn run(cmd: SecureCommands) -> Result<()> {
             // Check firewall
             println!();
             println!("[2/8] Firewall");
-            let (fw_ok, _) = run_check("iptables", "iptables", &["-L", "-n"]);
-            if fw_ok {
-                println!("  OK: Firewall active");
+            if firewall_active() {
+                println!("  OK: The Zernel firewall is on (see: zernel secure firewall)");
+            } else if firewall_installed() {
+                println!("  WARN: The Zernel firewall is off");
+                println!("    Fix: sudo systemctl enable --now zernel-firewall");
+                issues += 1;
             } else {
-                println!("  WARN: No firewall rules — configure with: zernel secure firewall");
+                println!("  WARN: The Zernel firewall is not installed");
+                println!("    Fix: sudo apt-get install zernel-firewall");
                 issues += 1;
             }
 
@@ -98,13 +347,18 @@ pub async fn run(cmd: SecureCommands) -> Result<()> {
             println!("[3/8] Security Updates");
             #[cfg(target_os = "linux")]
             {
-                let auto_updates =
-                    std::path::Path::new("/etc/apt/apt.conf.d/20auto-upgrades").exists();
+                let (_, periodic) = run_check(
+                    "apt-config",
+                    "apt-config",
+                    &["dump", "APT::Periodic::Unattended-Upgrade"],
+                );
+                let auto_updates = std::path::Path::new("/usr/bin/unattended-upgrade").exists()
+                    && periodic.contains("\"1\"");
                 if auto_updates {
-                    println!("  OK: Unattended security updates enabled");
+                    println!("  OK: Security updates are installed by themselves");
                 } else {
-                    println!("  WARN: Auto security updates not configured");
-                    println!("    Fix: apt install unattended-upgrades && dpkg-reconfigure unattended-upgrades");
+                    println!("  WARN: Security updates are not installed by themselves");
+                    println!("    Fix: sudo apt-get install zernel-auto-updates");
                     issues += 1;
                 }
             }
@@ -119,7 +373,7 @@ pub async fn run(cmd: SecureCommands) -> Result<()> {
                 if let Ok(swaps) = std::fs::read_to_string("/proc/swaps") {
                     let swap_active = swaps.lines().count() > 1;
                     if swap_active {
-                        println!("  WARN: Swap is active — disable with: swapoff -a");
+                        println!("  WARN: Swap is active. Turn it off with: swapoff -a");
                         issues += 1;
                     } else {
                         println!("  OK: Swap disabled");
@@ -136,7 +390,7 @@ pub async fn run(cmd: SecureCommands) -> Result<()> {
             for svc in &unnecessary {
                 let (running, _) = run_check(svc, "systemctl", &["is-active", svc]);
                 if running {
-                    println!("  WARN: {svc} is running — not needed for ML servers");
+                    println!("  WARN: {svc} is running, which ML servers do not need");
                     issues += 1;
                 }
             }
@@ -155,22 +409,26 @@ pub async fn run(cmd: SecureCommands) -> Result<()> {
             if gpu_pm.contains("Enabled") {
                 println!("  OK: GPU persistence mode enabled");
             } else {
-                println!("  WARN: GPU persistence mode disabled — enable with: nvidia-smi -pm 1");
+                println!("  WARN: GPU persistence mode is off. Turn it on with: nvidia-smi -pm 1");
                 issues += 1;
             }
 
-            // Check PQC keys
+            // Whether this system can do ML-DSA and ML-KEM, and whether keys exist
             println!();
-            println!("[7/8] Post-Quantum Cryptography");
-            let pqc_dir = crate::experiments::tracker::zernel_dir().join("pqc");
-            let has_keys = pqc_dir.exists()
-                && std::fs::read_dir(&pqc_dir)
-                    .map(|entries| entries.flatten().count() > 0)
-                    .unwrap_or(false);
-            if has_keys {
-                println!("  OK: PQC keys configured");
+            println!("[7/8] Post-Quantum Signatures and Encryption");
+            let (available, keys) = crate::commands::pqc::summary();
+            if available {
+                println!("  OK: ML-DSA and ML-KEM are available");
             } else {
-                println!("  INFO: No PQC keys — generate with: zernel pqc keygen");
+                println!(
+                    "  WARN: ML-DSA and ML-KEM are not available: they need OpenSSL 3.5 or later"
+                );
+                issues += 1;
+            }
+            if keys > 0 {
+                println!("  OK: keys of your own in the key store: {keys}");
+            } else {
+                println!("  INFO: No keys yet. Make one with: zernel pqc keygen");
             }
 
             // Check kernel tuning
@@ -223,8 +481,12 @@ pub async fn run(cmd: SecureCommands) -> Result<()> {
                     ],
                 ),
                 (
-                    "Install unattended-upgrades",
-                    vec!["apt-get", "install", "-y", "unattended-upgrades"],
+                    "Install security updates by themselves",
+                    vec!["apt-get", "install", "-y", "zernel-auto-updates"],
+                ),
+                (
+                    "Turn on the firewall",
+                    vec!["systemctl", "enable", "--now", "zernel-firewall"],
                 ),
             ];
 
@@ -251,82 +513,23 @@ pub async fn run(cmd: SecureCommands) -> Result<()> {
 
             println!();
             if !dry_run {
-                println!("Hardening complete. Run: zernel secure scan  — to verify");
+                println!("Hardening complete. To check it: zernel secure scan");
             }
         }
 
-        SecureCommands::Firewall { dry_run } => {
-            println!(
-                "Zernel ML Firewall Configuration{}",
-                if dry_run { " (dry run)" } else { "" }
-            );
-            println!("{}", "=".repeat(50));
-            println!();
-            println!("Allows:");
-            println!("  - SSH (port 22)");
-            println!("  - NCCL (ports 29500-30000)");
-            println!("  - Zernel services (9091, 9092, 3000)");
-            println!("  - Prometheus (9090)");
-            println!("  - Ollama (11434)");
-            println!("Blocks: everything else inbound");
-            println!();
-
-            let rules = [
-                vec![
-                    "-A",
-                    "INPUT",
-                    "-m",
-                    "state",
-                    "--state",
-                    "ESTABLISHED,RELATED",
-                    "-j",
-                    "ACCEPT",
-                ],
-                vec!["-A", "INPUT", "-i", "lo", "-j", "ACCEPT"],
-                vec!["-A", "INPUT", "-p", "tcp", "--dport", "22", "-j", "ACCEPT"],
-                vec![
-                    "-A",
-                    "INPUT",
-                    "-p",
-                    "tcp",
-                    "--dport",
-                    "29500:30000",
-                    "-j",
-                    "ACCEPT",
-                ],
-                vec![
-                    "-A", "INPUT", "-p", "tcp", "--dport", "9091", "-j", "ACCEPT",
-                ],
-                vec![
-                    "-A", "INPUT", "-p", "tcp", "--dport", "9092", "-j", "ACCEPT",
-                ],
-                vec![
-                    "-A", "INPUT", "-p", "tcp", "--dport", "3000", "-j", "ACCEPT",
-                ],
-                vec![
-                    "-A", "INPUT", "-p", "tcp", "--dport", "9090", "-j", "ACCEPT",
-                ],
-                vec![
-                    "-A", "INPUT", "-p", "tcp", "--dport", "11434", "-j", "ACCEPT",
-                ],
-                vec!["-A", "INPUT", "-p", "icmp", "-j", "ACCEPT"],
-                vec!["-P", "INPUT", "DROP"],
-            ];
-
-            for rule in &rules {
-                if dry_run {
-                    println!("  iptables {}", rule.join(" "));
-                } else {
-                    let _ = Command::new("iptables").args(rule).output();
-                    println!("  Applied: iptables {}", rule.join(" "));
-                }
-            }
-
-            if !dry_run {
-                println!();
-                println!("Firewall configured. Save with: iptables-save > /etc/iptables.rules");
-            }
-        }
+        SecureCommands::Firewall { action } => match action {
+            None => firewall_show(),
+            Some(FirewallAction::Allow {
+                port,
+                from,
+                dry_run,
+            }) => firewall_change(port, from, dry_run, true)?,
+            Some(FirewallAction::Remove {
+                port,
+                from,
+                dry_run,
+            }) => firewall_change(port, from, dry_run, false)?,
+        },
 
         SecureCommands::Audit => {
             println!("Enabling Audit Logging");
@@ -343,8 +546,8 @@ pub async fn run(cmd: SecureCommands) -> Result<()> {
                     // Add ML-relevant audit rules
                     let rules = [
                         "-w /etc/zernel/ -p wa -k zernel_config",
-                        "-w /usr/local/bin/zernel -p x -k zernel_exec",
-                        "-w /usr/local/bin/zerneld -p x -k zerneld_exec",
+                        "-w /usr/bin/zernel -p x -k zernel_exec",
+                        "-w /usr/bin/zerneld -p x -k zerneld_exec",
                     ];
 
                     for rule in &rules {
@@ -398,4 +601,59 @@ pub async fn run(cmd: SecureCommands) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rules_for_ports_and_networks() {
+        assert_eq!(
+            firewall_rule(Some("8443"), None).unwrap(),
+            "tcp dport 8443 accept"
+        );
+        assert_eq!(
+            firewall_rule(Some("4791/udp"), Some("10.0.0.0/24")).unwrap(),
+            "ip saddr 10.0.0.0/24 udp dport 4791 accept"
+        );
+        assert_eq!(
+            firewall_rule(Some("29500-29600/tcp"), Some("fd00::/8")).unwrap(),
+            "ip6 saddr fd00::/8 tcp dport 29500-29600 accept"
+        );
+        assert_eq!(
+            firewall_rule(None, Some("10.1.2.3")).unwrap(),
+            "ip saddr 10.1.2.3 accept"
+        );
+    }
+
+    #[test]
+    fn rules_refuse_what_is_not_a_port_or_a_network() {
+        assert!(firewall_rule(None, None).is_err());
+        assert!(firewall_rule(Some("0"), None).is_err());
+        assert!(firewall_rule(Some("70000"), None).is_err());
+        assert!(firewall_rule(Some("22/sctp"), None).is_err());
+        assert!(firewall_rule(Some("30000-29500"), None).is_err());
+        assert!(firewall_rule(Some("80; drop"), None).is_err());
+        assert!(firewall_rule(None, Some("10.0.0.0/33")).is_err());
+        assert!(firewall_rule(None, Some("0.0.0.0/0")).is_err());
+        assert!(firewall_rule(None, Some("example.org")).is_err());
+        assert!(firewall_rule(None, Some("10.0.0.0/8 } table")).is_err());
+    }
+
+    #[test]
+    fn the_rules_file_keeps_one_of_each() {
+        let (text, changed) = edit_rules("", "tcp dport 8443 accept", true);
+        assert!(changed);
+        assert!(text.starts_with("# Written by"));
+        assert!(text.ends_with("tcp dport 8443 accept\n"));
+        let (again, changed) = edit_rules(&text, "tcp dport 8443 accept", true);
+        assert!(!changed);
+        assert_eq!(again, text);
+        let (removed, changed) = edit_rules(&text, "tcp dport 8443 accept", false);
+        assert!(changed);
+        assert_eq!(removed, RULES_HEADER);
+        let (_, changed) = edit_rules(&removed, "tcp dport 8443 accept", false);
+        assert!(!changed);
+    }
 }

@@ -1,0 +1,8 @@
+fonts-titillium-web (1.002+zernel1) unstable; urgency=medium
+
+  * Initial package for Zernel.
+  * Ships the unmodified TrueType files of Titillium Web 1.002 as
+    published in the Google Fonts repository
+    (https://github.com/google/fonts/tree/main/ofl/titilliumweb).
+
+ -- "Dyber, Inc." <engineering@dyber.org>  Mon, 09 Nov 2026 21:30:00 +0000

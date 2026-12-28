@@ -1,0 +1,19 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Dyber, Inc."
+            }
+        ],
+        "Category": "System Information",
+        "Description": "NVIDIA GPU utilization, temperature and memory",
+        "Icon": "cpu",
+        "Id": "org.dyber.zernel.gpu",
+        "License": "GPL-2.0",
+        "Name": "Zernel GPU Monitor",
+        "Version": "0.1",
+        "Website": "https://dyber.org"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

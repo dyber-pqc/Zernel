@@ -1,0 +1,7 @@
+zernel-archive (0.1.0) unstable; urgency=medium
+
+  * Zernel's apt repository at apt.dyber.org: its source entry, its
+    Ed25519 key for apt, and an ML-DSA check of its index after every
+    update.
+
+ -- Dyber, Inc. <engineering@dyber.org>  Mon, 16 Nov 2026 12:00:00 +0000

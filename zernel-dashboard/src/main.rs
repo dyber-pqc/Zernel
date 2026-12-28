@@ -19,12 +19,18 @@ use tracing::info;
 
 #[derive(Parser)]
 #[command(name = "zernel-dashboard")]
-#[command(about = "Zernel Web Dashboard — browser-based ML monitoring")]
+#[command(about = "Zernel Web Dashboard: browser-based ML monitoring")]
 #[command(version)]
 struct Args {
     /// HTTP port to serve the dashboard
     #[arg(long, default_value = "3000", env = "ZERNEL_DASHBOARD_PORT")]
     port: u16,
+
+    /// Address to listen on. The dashboard has no sign-in, so the default
+    /// is this machine only; from another machine, use an SSH tunnel:
+    /// ssh -L 3000:127.0.0.1:3000 <host>
+    #[arg(long, default_value = "127.0.0.1", env = "ZERNEL_DASHBOARD_LISTEN")]
+    listen: std::net::IpAddr,
 
     /// zerneld WebSocket URL for real-time telemetry
     #[arg(long, default_value = "ws://127.0.0.1:9092", env = "ZERNEL_WS_URL")]
@@ -59,14 +65,20 @@ async fn main() -> Result<()> {
     // Build router
     let app = routes::build_router(app_state);
 
-    let addr = format!("0.0.0.0:{}", args.port);
-    let listener = tokio::net::TcpListener::bind(&addr).await?;
+    let addr = std::net::SocketAddr::new(args.listen, args.port);
+    if !args.listen.to_canonical().is_loopback() {
+        tracing::warn!(
+            %addr,
+            "the dashboard has no sign-in: everyone who can reach this address sees your runs"
+        );
+    }
+    let listener = tokio::net::TcpListener::bind(addr).await?;
 
     info!(
-        port = args.port,
+        %addr,
         zerneld = args.zerneld_url,
-        "dashboard ready at http://localhost:{}",
-        args.port
+        "dashboard ready at http://{}",
+        addr
     );
 
     axum::serve(listener, app).await?;

@@ -1,0 +1,26 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Titillium Web
+Upstream-Contact: https://github.com/google/fonts
+Source: https://github.com/google/fonts/tree/main/ofl/titilliumweb
+
+Files: *.ttf OFL-LICENSE.txt SHA256SUMS
+Copyright: 2009-2011 Accademia di Belle Arti di Urbino and students of MA course of Visual design
+License: OFL-1.1
+
+Files: debian/*
+Copyright: 2026 Dyber, Inc.
+License: GPL-2
+
+License: OFL-1.1
+ This Font Software is licensed under the SIL Open Font License,
+ Version 1.1. The full text of the license is installed with this
+ package as /usr/share/doc/fonts-titillium-web/OFL-LICENSE.txt and is also
+ available with a FAQ at https://openfontlicense.org.
+
+License: GPL-2
+ This packaging is free software; you can redistribute it and/or modify
+ it under the terms of the GNU General Public License version 2 as
+ published by the Free Software Foundation.
+ .
+ On Debian systems, the complete text of the GNU General Public License
+ version 2 can be found in /usr/share/common-licenses/GPL-2.

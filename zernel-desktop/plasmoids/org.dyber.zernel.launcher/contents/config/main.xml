@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0
+      http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+
+  <group name="General">
+    <entry name="mode" type="String">
+      <label>Launcher style: "classic" (two columns) or "modern" (centered grid).</label>
+      <default>classic</default>
+    </entry>
+    <entry name="favorites" type="StringList">
+      <label>Apps pinned on first use. After that the pinned list is kept by Plasma.</label>
+      <default>preferred://browser,org.kde.dolphin.desktop,org.kde.konsole.desktop,systemsettings.desktop,org.kde.kate.desktop,org.kde.okular.desktop,org.kde.gwenview.desktop,org.kde.plasma-systemmonitor.desktop</default>
+    </entry>
+    <entry name="favoritesPortedToKAstats" type="Bool">
+      <label>Whether the first-use pinned apps have been handed to Plasma.</label>
+      <default>false</default>
+    </entry>
+  </group>
+</kcfg>

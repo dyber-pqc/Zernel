@@ -1,23 +1,31 @@
-// Copyright (C) 2026 Dyber, Inc. — Proprietary
+// Copyright (C) 2026 Dyber, Inc. Proprietary.
 
-//! zernel profile — Full training pipeline profiler
+//! zernel profile: where the time of a training script goes.
 //!
-//! Detailed breakdown of where every millisecond goes in a training step.
-//! Shows waterfall chart in the terminal.
+//! `run` puts the script under PyTorch's profiler
+//! (`zernel-cli/python/profile_run.py`, part of the program as it is
+//! written there). `timeline` samples `nvidia-smi`, and `cuda` hands the
+//! script to NVIDIA Nsight Systems.
 
 use anyhow::{Context, Result};
 use clap::Subcommand;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+const PROFILE_RUN_PY: &str = include_str!("../../python/profile_run.py");
 
 #[derive(Subcommand)]
 pub enum ProfileCommands {
-    /// Profile a training script (runs 10 steps with tracing)
+    /// Run a script from start to end under PyTorch's profiler
     Run {
-        /// Training script
+        /// Training script. The whole run is profiled, so give it a short one
         script: String,
-        /// Number of profiling steps
-        #[arg(long, default_value = "10")]
-        steps: u32,
+        /// Where to save the trace. Without it: ~/.zernel/profiles
+        #[arg(long)]
+        trace: Option<PathBuf>,
+        /// Arguments for the script
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
     },
     /// Show GPU utilization timeline
     Timeline {
@@ -25,131 +33,72 @@ pub enum ProfileCommands {
         #[arg(long, default_value = "30")]
         duration: u32,
     },
-    /// Profile CUDA operations
+    /// Profile CUDA operations with NVIDIA Nsight Systems (nsys)
     Cuda {
         /// Training script
         script: String,
     },
 }
 
+/// A new file under `~/.zernel/profiles` named after the script and the
+/// time. Not in the shared temporary folder: a fixed name there can be
+/// taken by another user of the machine.
+fn profile_file(script: &str, ending: &str) -> Result<PathBuf> {
+    let folder = dirs::home_dir()
+        .context("this user has no home folder to keep profiles in")?
+        .join(".zernel")
+        .join("profiles");
+    std::fs::create_dir_all(&folder)
+        .with_context(|| format!("cannot create {}", folder.display()))?;
+    Ok(folder.join(profile_name(
+        script,
+        chrono::Local::now().format("%Y%m%d-%H%M%S"),
+        ending,
+    )))
+}
+
+fn profile_name(script: &str, time: impl std::fmt::Display, ending: &str) -> String {
+    let stem: String = Path::new(script)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "script".into())
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("{stem}-{time}{ending}")
+}
+
 pub async fn run(cmd: ProfileCommands) -> Result<()> {
     match cmd {
-        ProfileCommands::Run { script, steps } => {
+        ProfileCommands::Run {
+            script,
+            trace,
+            args,
+        } => {
+            if !Path::new(&script).is_file() {
+                anyhow::bail!("script not found: {script}");
+            }
+            let trace = match trace {
+                Some(path) => path,
+                None => profile_file(&script, ".trace.json")?,
+            };
+            let trace = trace.to_string_lossy().into_owned();
+
             println!("Zernel Training Profiler");
             println!("{}", "=".repeat(60));
             println!("  Script: {script}");
-            println!("  Steps:  {steps}");
+            println!("  The whole run is profiled, which slows it down.");
             println!();
 
-            // Generate a profiling wrapper script
-            let profile_code = format!(
-                r#"
-import torch
-import torch.autograd.profiler as profiler
-import time
-import sys
-import os
-
-# Enable CUDA synchronous execution for accurate timing
-os.environ['CUDA_LAUNCH_BLOCKING'] = '1'
-
-print("Running profiler...")
-print()
-
-# Import and run the training script with profiling
-with profiler.profile(use_cuda=True, profile_memory=True, record_shapes=True) as prof:
-    # Execute the training script
-    exec(open('{script}').read())
-
-# Print profiler results
-print()
-print("=" * 70)
-print("ZERNEL TRAINING PROFILE")
-print("-" * 70)
-print()
-
-# Table sorted by CUDA time
-print(prof.key_averages().table(sort_by="cuda_time_total", row_limit=20))
-
-print()
-print("-" * 70)
-
-# Memory summary
-if torch.cuda.is_available():
-    print()
-    print("GPU Memory Summary:")
-    print(f"  Peak allocated: {{torch.cuda.max_memory_allocated() / 1e9:.2f}} GB")
-    print(f"  Peak reserved:  {{torch.cuda.max_memory_reserved() / 1e9:.2f}} GB")
-    print(f"  Current:        {{torch.cuda.memory_allocated() / 1e9:.2f}} GB")
-
-# Export chrome trace
-trace_file = '/tmp/zernel_profile_trace.json'
-prof.export_chrome_trace(trace_file)
-print(f)
-print(f"Chrome trace saved to: {{trace_file}}")
-print("View in Chrome: chrome://tracing → Load → select the file")
-"#
-            );
-
-            let wrapper_path = "/tmp/zernel_profile_wrapper.py";
-            std::fs::write(wrapper_path, &profile_code)?;
-
-            let status = tokio::process::Command::new("python3")
-                .arg(wrapper_path)
-                .env("CUDA_LAUNCH_BLOCKING", "1")
-                .status()
-                .await
-                .with_context(|| format!("failed to run {script}"))?;
-
-            if !status.success() {
-                // Fallback: just run with basic timing
-                println!("PyTorch profiler failed. Running basic timing analysis...");
-                println!();
-
-                let basic_code = r#"
-import torch, time
-
-if torch.cuda.is_available():
-    # Measure H2D transfer
-    data = torch.randn(256, 3, 224, 224)
-    torch.cuda.synchronize()
-    t0 = time.time()
-    for _ in range(10):
-        gpu_data = data.cuda()
-        del gpu_data
-    torch.cuda.synchronize()
-    t1 = time.time()
-    h2d_ms = (t1 - t0) / 10 * 1000
-    print(f"  H2D transfer:     {{h2d_ms:.2f}} ms/batch")
-
-    # Measure allocation
-    torch.cuda.synchronize()
-    t0 = time.time()
-    for _ in range(100):
-        x = torch.empty(1024*1024*64, device='cuda')
-        del x
-    torch.cuda.synchronize()
-    t1 = time.time()
-    alloc_us = (t1 - t0) / 100 * 1e6
-    print(f"  GPU alloc (256MB): {{alloc_us:.0f}} us")
-
-    # Measure sync overhead
-    torch.cuda.synchronize()
-    t0 = time.time()
-    for _ in range(1000):
-        torch.cuda.synchronize()
-    t1 = time.time()
-    sync_us = (t1 - t0) / 1000 * 1e6
-    print(f"  CUDA sync:        {{sync_us:.1f}} us")
-
-    print()
-    print(f"  Peak GPU memory:  {{torch.cuda.max_memory_allocated() / 1e9:.2f}} GB")
-"#;
-                let _ = tokio::process::Command::new("python3")
-                    .args(["-c", basic_code])
-                    .status()
-                    .await;
-            }
+            let mut all = vec![trace.as_str(), script.as_str()];
+            all.extend(args.iter().map(String::as_str));
+            super::bench::run_torch_program(PROFILE_RUN_PY, &all)?;
         }
 
         ProfileCommands::Timeline { duration } => {
@@ -198,49 +147,57 @@ if torch.cuda.is_available():
                 println!("Summary: avg={avg}% min={min}% max={max}%");
 
                 if avg < 50 {
-                    println!("  → GPU underutilized. Run: zernel debug why-slow");
+                    println!("  The GPU is little used. Run: zernel debug why-slow");
                 }
             }
         }
 
         ProfileCommands::Cuda { script } => {
+            if !Path::new(&script).is_file() {
+                anyhow::bail!("script not found: {script}");
+            }
+            let found = Command::new("nsys").arg("--version").output();
+            if !matches!(found, Ok(ref o) if o.status.success()) {
+                anyhow::bail!(
+                    "NVIDIA Nsight Systems (nsys) is not installed, and this command only runs it. \
+                     For a profile from PyTorch itself, run: zernel profile run {script}"
+                );
+            }
+
             println!("CUDA Operation Profile: {script}");
             println!("{}", "=".repeat(60));
             println!();
             println!("Running with NVIDIA Nsight Systems...");
 
-            let nsys_check = Command::new("nsys").arg("--version").output();
-            match nsys_check {
-                Ok(o) if o.status.success() => {
-                    let status = tokio::process::Command::new("nsys")
-                        .args([
-                            "profile",
-                            "--stats=true",
-                            "--output=/tmp/zernel_nsys",
-                            "python3",
-                            &script,
-                        ])
-                        .status()
-                        .await?;
-
-                    if status.success() {
-                        println!("Profile saved to: /tmp/zernel_nsys.nsys-rep");
-                        println!("View with: nsys-ui /tmp/zernel_nsys.nsys-rep");
-                    }
-                }
-                _ => {
-                    println!("  nsys not found. Using PyTorch CUDA profiler instead...");
-                    let status = tokio::process::Command::new("python3")
-                        .args(["-c", &format!(
-                            "import torch; torch.cuda.cudart().cudaProfilerStart(); exec(open('{script}').read()); torch.cuda.cudart().cudaProfilerStop()"
-                        )])
-                        .env("CUDA_LAUNCH_BLOCKING", "1")
-                        .status()
-                        .await?;
-                    let _ = status;
-                }
+            let output = profile_file(&script, "")?;
+            let status = tokio::process::Command::new("nsys")
+                .args(["profile", "--stats=true"])
+                .arg(format!("--output={}", output.display()))
+                .arg(crate::python::interpreter().program)
+                .arg(&script)
+                .status()
+                .await
+                .context("nsys could not be started")?;
+            if !status.success() {
+                anyhow::bail!("nsys ended with exit code {}.", status.code().unwrap_or(-1));
             }
+            println!("Profile saved to: {}.nsys-rep", output.display());
+            println!("View with: nsys-ui {}.nsys-rep", output.display());
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_profile_is_named_after_its_script_and_the_time() {
+        assert_eq!(
+            profile_name("runs/train model.py", "20261111-120000", ".trace.json"),
+            "train_model-20261111-120000.trace.json"
+        );
+        assert_eq!(profile_name("", "t", ""), "script-t");
+    }
 }

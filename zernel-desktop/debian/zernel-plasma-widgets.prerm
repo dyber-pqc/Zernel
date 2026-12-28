@@ -1,0 +1,14 @@
+#!/bin/sh
+# The window bar and the window switcher are built by the postinst, so
+# dpkg does not know their files. Take them away with the package.
+set -e
+
+case "$1" in
+    remove|deconfigure)
+        zernel-derive-widgets remove || true
+        ;;
+esac
+
+#DEBHELPER#
+
+exit 0

@@ -1,0 +1,58 @@
+#!/bin/bash
+# Zernel Branding Hook
+# Copyright (C) 2026 Dyber, Inc.
+#
+# Runs inside the chroot during ISO build, for every profile. The image
+# must identify itself as Zernel. This finishes the one piece the
+# zernel-release package cannot reach in a live image, then fails the build
+# if the base distribution's name is still in a place users see.
+
+set -e
+
+echo "Zernel: Setting release identity..."
+
+fail() {
+    echo "ERROR: Zernel branding check failed: $*"
+    exit 1
+}
+
+[ -e /usr/lib/os-release.base-files ] || fail "zernel-release is not installed"
+
+# Normally /etc/os-release is a symlink to /usr/lib/os-release, which
+# zernel-release provides. In a live image, live-build replaces that
+# symlink with its own copy, made from the base system's file before any
+# Zernel package is installed, and adds fields that mark the image as live.
+# Rebuild that copy from Zernel's file and keep the live image fields.
+if [ ! -L /etc/os-release ]; then
+    cp /usr/lib/os-release /etc/os-release
+    {
+        echo "IMAGE_ID=live"
+        # The build named once by build-iso.sh, which its packages carry too.
+        echo "BUILD_ID=$(cat /etc/zernel/build-id 2> /dev/null || date -u +%Y%m%dT%H%M%SZ)"
+    } >> /etc/os-release
+    echo "  Rebuilt the live image's /etc/os-release from Zernel's"
+fi
+
+. /etc/os-release
+[ "$ID" = "zernel" ] || fail "/etc/os-release ID is '$ID', expected 'zernel'"
+[ "$NAME" = "Zernel" ] || fail "/etc/os-release NAME is '$NAME', expected 'Zernel'"
+# Third-party installers recognise a compatible system by these two.
+[ "$ID_LIKE" = "debian" ] || fail "/etc/os-release ID_LIKE must stay 'debian'"
+[ -n "$VERSION_CODENAME" ] || fail "/etc/os-release VERSION_CODENAME must be set"
+
+for file in /etc/issue /etc/issue.net /etc/motd; do
+    [ -e "$file" ] || fail "$file is missing"
+    if grep -qi debian "$file"; then
+        fail "$file still names the base distribution"
+    fi
+done
+grep -q Zernel /etc/issue || fail "/etc/issue does not say Zernel"
+
+[ "$(dpkg-vendor --query vendor 2>/dev/null || readlink /etc/dpkg/origins/default)" != "Debian" ] ||
+    fail "dpkg vendor is still Debian"
+
+grep -q '^LIVE_USER_FULLNAME="Zernel Live User"$' /etc/live/config.conf.d/zernel.conf ||
+    fail "live user is not named for Zernel"
+
+echo "  ${PRETTY_NAME}"
+echo "  Release identity verified"

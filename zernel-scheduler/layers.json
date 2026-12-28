@@ -1,0 +1,32 @@
+[
+  {
+    "name": "training",
+    "comment": "Training runs started with `zernel run`, which puts each run, with every process it starts, in a systemd scope named zernel-run-<experiment>. They get up to three quarters of the CPUs as their own, near each other, and take a CPU from the last layer when none is idle. When no run is going, they hold no CPU. Matched with CgroupRegex: CgroupContains does not match in scx_layered 1.1.5.",
+    "matches": [[{ "CgroupRegex": "/zernel-run-[^/]*\\.scope$" }]],
+    "kind": {
+      "Grouped": {
+        "cpus_range_frac": [0.0, 0.75],
+        "util_range": [0.6, 0.85],
+        "preempt": true
+      }
+    }
+  },
+  {
+    "name": "desktop",
+    "comment": "The desktop session: Plasma runs its parts as services in session.slice. It takes a CPU from the last layer when none is idle, so the screen keeps answering while a run trains, but never from training.",
+    "matches": [[{ "CgroupRegex": "/session\\.slice(/|$)" }]],
+    "kind": {
+      "Open": {
+        "preempt": true
+      }
+    }
+  },
+  {
+    "name": "everything else",
+    "comment": "Every other process. It keeps at least a quarter of the CPUs, and uses the CPUs of the layers above when they are idle.",
+    "matches": [[]],
+    "kind": {
+      "Open": {}
+    }
+  }
+]

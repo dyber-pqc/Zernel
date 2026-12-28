@@ -1,0 +1,20 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+# Generated files go to build/ and are picked up by the .install files.
+override_dh_auto_build:
+	sh tools/render-wallpaper.sh themes/wallpapers/ZernelLattice build/wallpapers/ZernelLattice
+	mkdir -p build/xdg
+	sh tools/gen-kdeglobals.sh settings/kdeglobals.in themes/colorschemes/ZernelAeroLattice.colors > build/xdg/kdeglobals
+	mkdir -p build/sddm
+	cp settings/sddm-breeze-theme.conf.user build/sddm/theme.conf.user
+
+override_dh_auto_clean:
+	rm -rf build
+
+# Everything here is data. Nothing under /usr/share or /etc is executable,
+# whatever mode the files had in the source tree.
+execute_after_dh_fixperms:
+	find debian/*/usr/share debian/*/etc -type f -exec chmod 0644 {} + 2>/dev/null || true

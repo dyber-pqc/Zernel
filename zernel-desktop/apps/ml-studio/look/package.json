@@ -1,0 +1,63 @@
+{
+  "name": "zernel-editor-look",
+  "displayName": "Zernel look for the editor",
+  "description": "The Zernel colours for the editor, Emerald for a light desktop and Obsidian for a dark one, with Lattice beside them, and the Zernel arrangement: lists on the right, tool tabs on top, the menu in the title bar.",
+  "version": "0.1.0",
+  "publisher": "dyber",
+  "license": "SEE LICENSE IN LICENSE.txt",
+  "private": true,
+  "homepage": "https://dyber.org",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dyber-pqc/Zernel.git",
+    "directory": "zernel-desktop/apps/ml-studio/look"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Themes"
+  ],
+  "contributes": {
+    "themes": [
+      {
+        "label": "Zernel Emerald",
+        "uiTheme": "vs",
+        "path": "./themes/zernel-emerald-light.json"
+      },
+      {
+        "label": "Zernel Obsidian",
+        "uiTheme": "vs-dark",
+        "path": "./themes/zernel-obsidian-dark.json"
+      },
+      {
+        "label": "Zernel Lattice",
+        "uiTheme": "vs",
+        "path": "./themes/zernel-lattice-light.json"
+      }
+    ],
+    "configurationDefaults": {
+      "workbench.colorTheme": "Zernel Emerald",
+      "workbench.preferredLightColorTheme": "Zernel Emerald",
+      "workbench.sideBar.location": "right",
+      "workbench.activityBar.location": "top",
+      "window.titleBarStyle": "custom",
+      "window.menuBarVisibility": "classic",
+      "window.commandCenter": false,
+      "workbench.layoutControl.enabled": false,
+      "window.title": "${dirty}${activeEditorShort}${separator}${rootName}${separator}Zernel ML Studio",
+      "workbench.startupEditor": "none",
+      "workbench.tree.indent": 14,
+      "workbench.tree.renderIndentGuides": "always",
+      "editor.fontFamily": "'B612 Mono', 'DejaVu Sans Mono', monospace",
+      "editor.fontSize": 13,
+      "editor.minimap.enabled": false,
+      "terminal.integrated.fontFamily": "'B612 Mono', 'DejaVu Sans Mono', monospace",
+      "terminal.integrated.fontSize": 13,
+      "workbench.secondarySideBar.defaultVisibility": "hidden",
+      "chat.disableAIFeatures": true,
+      "window.autoDetectColorScheme": true,
+      "workbench.preferredDarkColorTheme": "Zernel Obsidian"
+    }
+  }
+}

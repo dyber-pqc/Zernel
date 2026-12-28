@@ -1,7 +1,22 @@
 // Copyright (C) 2026 Dyber, Inc. — Proprietary
 
+//! zernel watch: a full-screen view of what zerneld reports.
+//!
+//! The screen says where its figures come from, and prints a figure only
+//! if something measured it. It used to show built-in demo figures when
+//! zerneld was not running, and to head zerneld's own simulated figures
+//! `[LIVE]`: a machine with no GPU showed four of them, busy. Now:
+//!
+//! - no zerneld: a message and nothing else. `zernel watch --demo` asks
+//!   for the built-in figures, and they are labelled invented;
+//! - zerneld with no NVIDIA driver: the screen says there is nothing to
+//!   show;
+//! - zerneld under `--simulate`: its figures are labelled invented;
+//! - anything zerneld does not measure is shown as not measured, never
+//!   as zero.
+
 use crate::telemetry::client::{self, TelemetryClient, TelemetrySnapshot};
-use anyhow::Result;
+use anyhow::{bail, Result};
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind},
     execute,
@@ -18,11 +33,66 @@ use ratatui::{
 use std::io;
 use tracing::info;
 
-/// Dashboard state — either live from zerneld or simulated demo data.
+/// What the screen is showing. It decides the label, and what may be
+/// printed as a figure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Connected to zerneld, nothing received yet.
+    Connecting,
+    /// This machine's figures, read by zerneld from nvidia-smi.
+    Live,
+    /// zerneld was started with `--simulate`: its figures are invented.
+    Simulated,
+    /// zerneld found no NVIDIA driver and reports nothing.
+    NoGpu,
+    /// A zerneld that does not say where its figures come from.
+    Unlabelled,
+    /// `zernel watch --demo`: figures built into this command.
+    Demo,
+}
+
+impl Mode {
+    /// The mode for the `source` field of a snapshot.
+    fn of_source(source: Option<&str>) -> Mode {
+        match source {
+            Some("nvidia-smi") => Mode::Live,
+            Some("simulator") => Mode::Simulated,
+            Some("none") => Mode::NoGpu,
+            _ => Mode::Unlabelled,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Mode::Connecting => " [CONNECTING] ",
+            Mode::Live => " [LIVE: this machine, from nvidia-smi] ",
+            Mode::Simulated => " [SIMULATED: invented figures, zerneld --simulate] ",
+            Mode::NoGpu => " [NO GPU TELEMETRY] ",
+            Mode::Unlabelled => " [SOURCE NOT STATED] ",
+            Mode::Demo => " [DEMO: invented figures] ",
+        }
+    }
+
+    /// The figures on screen describe no real machine.
+    fn invented(self) -> bool {
+        matches!(self, Mode::Simulated | Mode::Demo)
+    }
+
+    fn colour(self) -> Color {
+        match self {
+            Mode::Live => Color::Green,
+            Mode::Simulated | Mode::Demo | Mode::Unlabelled => Color::Yellow,
+            Mode::Connecting | Mode::NoGpu => Color::White,
+        }
+    }
+}
+
 struct DashboardState {
-    mode: DashboardMode,
+    mode: Mode,
     tick: u64,
     gpus: Vec<GpuInfo>,
+    // The training and scheduler fields are only ever filled by the demo:
+    // zerneld has no feed for them.
     loss: f64,
     step: u64,
     total_steps: u64,
@@ -35,48 +105,35 @@ struct DashboardState {
     phase: String,
 }
 
-enum DashboardMode {
-    Demo,
-    Live,
-}
-
 struct GpuInfo {
     id: u32,
-    util: u8,
+    /// Memory in use as a share of the total. In the demo, an invented
+    /// utilisation.
+    percent: u8,
     mem_used_gb: f64,
     mem_total_gb: f64,
 }
 
+const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+
 impl DashboardState {
+    /// The built-in figures of `zernel watch --demo`. They describe no
+    /// machine and are only reachable through that option.
     fn new_demo() -> Self {
+        let gpu = |id, percent, mem_used_gb| GpuInfo {
+            id,
+            percent,
+            mem_used_gb,
+            mem_total_gb: 80.0,
+        };
         Self {
-            mode: DashboardMode::Demo,
+            mode: Mode::Demo,
             tick: 0,
             gpus: vec![
-                GpuInfo {
-                    id: 0,
-                    util: 94,
-                    mem_used_gb: 78.2,
-                    mem_total_gb: 80.0,
-                },
-                GpuInfo {
-                    id: 1,
-                    util: 91,
-                    mem_used_gb: 77.8,
-                    mem_total_gb: 80.0,
-                },
-                GpuInfo {
-                    id: 2,
-                    util: 96,
-                    mem_used_gb: 79.1,
-                    mem_total_gb: 80.0,
-                },
-                GpuInfo {
-                    id: 3,
-                    util: 93,
-                    mem_used_gb: 78.9,
-                    mem_total_gb: 80.0,
-                },
+                gpu(0, 94, 78.2),
+                gpu(1, 91, 77.8),
+                gpu(2, 96, 79.1),
+                gpu(3, 93, 78.9),
             ],
             loss: 1.8,
             step: 0,
@@ -91,9 +148,9 @@ impl DashboardState {
         }
     }
 
-    fn new_live() -> Self {
+    fn new_connected() -> Self {
         Self {
-            mode: DashboardMode::Live,
+            mode: Mode::Connecting,
             tick: 0,
             gpus: Vec::new(),
             loss: 0.0,
@@ -105,43 +162,47 @@ impl DashboardState {
             nccl_p99_ms: 0.0,
             dataloader_ms: 0.0,
             pcie_gbps: 0.0,
-            phase: "Unknown".into(),
+            phase: String::new(),
         }
     }
 
-    /// Update from a real zerneld telemetry snapshot.
+    /// Take over what zerneld sent, with the source it states.
     fn apply_snapshot(&mut self, snap: &TelemetrySnapshot) {
         self.tick += 1;
+        self.mode = Mode::of_source(snap.source.as_deref());
         self.cuda_p50_us = snap.cuda_latency_p50_us;
         self.cuda_p99_us = snap.cuda_latency_p99_us;
         self.nccl_p50_ms = snap.nccl_allreduce_p50_ms;
         self.nccl_p99_ms = snap.nccl_allreduce_p99_ms;
         self.dataloader_ms = snap.dataloader_wait_p50_ms;
 
-        // Convert GPU memory entries to display info
-        self.gpus.clear();
-        for (i, entry) in snap.gpu_utilization.iter().enumerate() {
-            let total_gb = if entry.peak_bytes > 0 {
-                entry.peak_bytes as f64 / (1024.0 * 1024.0 * 1024.0)
-            } else {
-                80.0
-            };
-            let used_gb = entry.current_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
-            let util = if entry.peak_bytes > 0 {
-                ((entry.current_bytes as f64 / entry.peak_bytes as f64) * 100.0) as u8
-            } else {
-                0
-            };
-            self.gpus.push(GpuInfo {
-                id: i as u32,
-                util,
-                mem_used_gb: used_gb,
-                mem_total_gb: total_gb,
-            });
-        }
+        // One entry per GPU, keyed "pid:gpu". `peak_bytes` is the GPU's
+        // total memory when the figures come from nvidia-smi.
+        self.gpus = snap
+            .gpu_utilization
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.peak_bytes > 0)
+            .map(|(index, entry)| {
+                let id = entry
+                    .key
+                    .rsplit(':')
+                    .next()
+                    .and_then(|gpu| gpu.parse().ok())
+                    .unwrap_or(index as u32);
+                let share = entry.current_bytes as f64 / entry.peak_bytes as f64;
+                GpuInfo {
+                    id,
+                    percent: (share * 100.0).clamp(0.0, 100.0) as u8,
+                    mem_used_gb: entry.current_bytes as f64 / GIB,
+                    mem_total_gb: entry.peak_bytes as f64 / GIB,
+                }
+            })
+            .collect();
+        self.gpus.sort_by_key(|gpu| gpu.id);
     }
 
-    /// Advance demo state by one tick.
+    /// Advance the demo by one tick.
     fn demo_tick(&mut self) {
         self.tick += 1;
         self.step = (self.step + 3).min(self.total_steps);
@@ -149,7 +210,7 @@ impl DashboardState {
 
         for gpu in &mut self.gpus {
             let jitter = ((self.tick * (gpu.id as u64 + 1) * 7) % 6) as i8 - 3;
-            gpu.util = (gpu.util as i8 + jitter).clamp(85, 99) as u8;
+            gpu.percent = (gpu.percent as i8 + jitter).clamp(85, 99) as u8;
         }
 
         let phase_cycle = self.tick % 20;
@@ -163,29 +224,88 @@ impl DashboardState {
         .into();
     }
 
-    fn mode_label(&self) -> &str {
+    /// What to say in place of the GPU gauges when there are none.
+    fn gpu_note(&self) -> &'static str {
         match self.mode {
-            DashboardMode::Demo => " [DEMO] ",
-            DashboardMode::Live => " [LIVE] ",
+            Mode::NoGpu => {
+                " zerneld found no NVIDIA driver on this machine, so there are no GPU figures.\n Nothing is made up in their place."
+            }
+            _ => " Waiting for GPU data...",
+        }
+    }
+
+    /// The training panel. Only the demo has anything to put in it.
+    fn training_lines(&self) -> Vec<String> {
+        if self.mode == Mode::Demo {
+            let progress = if self.total_steps > 0 {
+                100.0 * self.step as f64 / self.total_steps as f64
+            } else {
+                0.0
+            };
+            vec![
+                format!(
+                    " loss: {:.4}   step: {}/{}",
+                    self.loss, self.step, self.total_steps
+                ),
+                format!(" progress: {progress:.1}%"),
+            ]
+        } else {
+            vec![
+                " Not shown here: this screen has no feed from a training run.".into(),
+                " A run prints its own loss: zernel run <script>. Past runs: zernel exp list"
+                    .into(),
+            ]
+        }
+    }
+
+    /// The probe timings. zerneld measures none of them: its eBPF probes
+    /// are not built. Only invented figures exist, and are shown as such.
+    fn probe_lines(&self) -> Vec<String> {
+        if self.mode.invented() {
+            let mut lines = vec![
+                format!(
+                    " CUDA launch: p50={:.0}us  p99={:.0}us    DataLoader wait: p50={:.0}ms",
+                    self.cuda_p50_us, self.cuda_p99_us, self.dataloader_ms
+                ),
+                format!(
+                    " NCCL allreduce: p50={:.0}ms  p99={:.0}ms",
+                    self.nccl_p50_ms, self.nccl_p99_ms
+                ),
+            ];
+            if self.mode == Mode::Demo {
+                lines[1].push_str(&format!("    PCIe BW: {:.1} GB/s", self.pcie_gbps));
+            }
+            lines
+        } else {
+            vec![
+                " Not measured. CUDA, NCCL and DataLoader timings need the eBPF probes,".into(),
+                " which are not part of this build.".into(),
+            ]
         }
     }
 }
 
-/// Launch the full-screen Ratatui dashboard.
-pub async fn run() -> Result<()> {
+/// Launch the full-screen view. With `demo`, show the built-in figures
+/// instead of asking zerneld.
+pub async fn run(demo: bool) -> Result<()> {
     info!("starting watch dashboard");
 
-    // Try to connect to zerneld
-    let port = client::ws_port();
-    let client = TelemetryClient::new("127.0.0.1", port);
-    let (mut state, mut rx) = match client.try_connect().await {
-        Some(rx) => {
-            info!(port, "connected to zerneld");
-            (DashboardState::new_live(), Some(rx))
-        }
-        None => {
-            info!("zerneld not available, using demo mode");
-            (DashboardState::new_demo(), None)
+    let (mut state, mut rx) = if demo {
+        (DashboardState::new_demo(), None)
+    } else {
+        let port = client::ws_port();
+        match TelemetryClient::new("127.0.0.1", port).try_connect().await {
+            Some(rx) => {
+                info!(port, "connected to zerneld");
+                (DashboardState::new_connected(), Some(rx))
+            }
+            None => bail!(
+                "zerneld is not running, so there is nothing to watch.\n\n\
+                 It reads GPU figures from the NVIDIA driver. Start it with:\n  \
+                 sudo systemctl start zerneld\n\
+                 On a machine without the NVIDIA driver it does not start: there is nothing to report.\n\n\
+                 To see the screen with invented figures: zernel watch --demo"
+            ),
         }
     };
 
@@ -198,17 +318,14 @@ pub async fn run() -> Result<()> {
 
     // Main render loop
     loop {
-        // Update state
         match &mut rx {
             Some(receiver) => {
-                // Try to drain latest snapshot (non-blocking)
+                // Take the newest snapshot without waiting.
                 while let Ok(snap) = receiver.try_recv() {
                     state.apply_snapshot(&snap);
                 }
             }
-            None => {
-                state.demo_tick();
-            }
+            None => state.demo_tick(),
         }
 
         terminal.draw(|f| render_dashboard(f, &state))?;
@@ -220,9 +337,10 @@ pub async fn run() -> Result<()> {
                     match key.code {
                         KeyCode::Char('q') | KeyCode::Esc => break,
                         KeyCode::Char('r') => {
-                            state = match state.mode {
-                                DashboardMode::Demo => DashboardState::new_demo(),
-                                DashboardMode::Live => DashboardState::new_live(),
+                            state = if rx.is_some() {
+                                DashboardState::new_connected()
+                            } else {
+                                DashboardState::new_demo()
                             };
                         }
                         _ => {}
@@ -240,6 +358,11 @@ pub async fn run() -> Result<()> {
     Ok(())
 }
 
+fn panel<'a>(lines: Vec<String>, title: &'a str) -> Paragraph<'a> {
+    Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>())
+        .block(Block::default().title(title).borders(Borders::ALL))
+}
+
 fn render_dashboard(f: &mut ratatui::Frame, state: &DashboardState) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -252,8 +375,7 @@ fn render_dashboard(f: &mut ratatui::Frame, state: &DashboardState) {
         ])
         .split(f.area());
 
-    // Title
-    let elapsed_mins = state.tick / 6;
+    // Title: what this is, and where the figures come from.
     let title = Paragraph::new(Line::from(vec![
         Span::styled(
             " Zernel Watch ",
@@ -262,21 +384,16 @@ fn render_dashboard(f: &mut ratatui::Frame, state: &DashboardState) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            state.mode_label(),
-            Style::default().fg(match state.mode {
-                DashboardMode::Demo => Color::Yellow,
-                DashboardMode::Live => Color::Green,
-            }),
+            state.mode.label(),
+            Style::default()
+                .fg(state.mode.colour())
+                .add_modifier(Modifier::BOLD),
         ),
-        Span::raw(format!(
-            " step: {}/{}  |  elapsed: {}m",
-            state.step, state.total_steps, elapsed_mins
-        )),
     ]))
     .block(Block::default().borders(Borders::ALL));
     f.render_widget(title, chunks[0]);
 
-    // GPU utilization
+    // GPUs
     if !state.gpus.is_empty() {
         let gpu_pct = 100 / state.gpus.len().max(1) as u16;
         let gpu_constraints: Vec<Constraint> = state
@@ -290,96 +407,186 @@ fn render_dashboard(f: &mut ratatui::Frame, state: &DashboardState) {
             .split(chunks[1]);
 
         for (i, gpu) in state.gpus.iter().enumerate() {
-            let color = if gpu.util > 90 {
-                Color::Green
-            } else if gpu.util > 70 {
+            // The gauge is memory in use, so a full one is a warning.
+            let color = if state.mode == Mode::Demo {
+                Color::Yellow
+            } else if gpu.percent > 95 {
+                Color::Red
+            } else if gpu.percent > 80 {
                 Color::Yellow
             } else {
-                Color::Red
+                Color::Green
+            };
+            let what = if state.mode == Mode::Demo {
+                "utilisation"
+            } else {
+                "memory"
             };
             let gauge = Gauge::default()
                 .block(
                     Block::default()
                         .title(format!(
-                            "GPU {} | {:.1}/{:.1} GB",
+                            "GPU {} {what} | {:.1}/{:.1} GB",
                             gpu.id, gpu.mem_used_gb, gpu.mem_total_gb
                         ))
                         .borders(Borders::ALL),
                 )
                 .gauge_style(Style::default().fg(color))
-                .percent(gpu.util as u16)
-                .label(format!("{}%", gpu.util));
+                .percent(gpu.percent as u16)
+                .label(format!("{}%", gpu.percent));
             f.render_widget(gauge, gpu_chunks[i]);
         }
     } else {
-        let msg = Paragraph::new(" Waiting for GPU data...")
+        let msg = Paragraph::new(state.gpu_note())
             .block(Block::default().title(" GPUs ").borders(Borders::ALL));
         f.render_widget(msg, chunks[1]);
     }
 
-    // Training metrics
-    let loss_str = format!("{:.4}", state.loss);
-    let progress = if state.total_steps > 0 {
-        state.step as f64 / state.total_steps as f64
+    f.render_widget(panel(state.training_lines(), " Training "), chunks[2]);
+
+    let probes_title = if state.mode.invented() {
+        " Probe timings (invented) "
     } else {
-        0.0
+        " Probe timings "
     };
+    f.render_widget(panel(state.probe_lines(), probes_title), chunks[3]);
 
-    let metrics_text = vec![
-        Line::from(vec![
-            Span::styled(" loss: ", Style::default().fg(Color::Yellow)),
-            Span::raw(&loss_str),
-            Span::raw(format!("   step: {}/{}", state.step, state.total_steps)),
-        ]),
-        Line::from(vec![
-            Span::styled(" progress: ", Style::default().fg(Color::Yellow)),
-            Span::raw(format!("{:.1}%", progress * 100.0)),
-        ]),
-    ];
-    let metrics = Paragraph::new(metrics_text).block(
-        Block::default()
-            .title(" Training Metrics ")
-            .borders(Borders::ALL),
-    );
-    f.render_widget(metrics, chunks[2]);
-
-    // eBPF telemetry
-    let telem_text = vec![
-        Line::from(format!(
-            " CUDA launch: p50={:.0}us  p99={:.0}us    DataLoader wait: p50={:.0}ms",
-            state.cuda_p50_us, state.cuda_p99_us, state.dataloader_ms
-        )),
-        Line::from(format!(
-            " NCCL allreduce: p50={:.0}ms  p99={:.0}ms    PCIe BW: {:.1} GB/s",
-            state.nccl_p50_ms, state.nccl_p99_ms, state.pcie_gbps
-        )),
-    ];
-    let telem = Paragraph::new(telem_text).block(
-        Block::default()
-            .title(" eBPF Telemetry ")
-            .borders(Borders::ALL),
-    );
-    f.render_widget(telem, chunks[3]);
-
-    // Scheduler phase
-    let phase_color = match state.phase.as_str() {
-        "GpuCompute" => Color::Green,
-        "DataLoading" => Color::Yellow,
-        "NcclCollective" => Color::Cyan,
-        "OptimizerStep" => Color::Magenta,
-        _ => Color::White,
-    };
-    let sched_text = vec![Line::from(vec![
-        Span::raw(" Phase: "),
-        Span::styled(
-            &state.phase,
+    // Scheduler phase: only the demo has one. The scheduler does not
+    // report to zerneld.
+    let mut footer = Vec::new();
+    if state.mode == Mode::Demo {
+        let phase_color = match state.phase.as_str() {
+            "GpuCompute" => Color::Green,
+            "DataLoading" => Color::Yellow,
+            "NcclCollective" => Color::Cyan,
+            "OptimizerStep" => Color::Magenta,
+            _ => Color::White,
+        };
+        footer.push(Span::raw(" Phase: "));
+        footer.push(Span::styled(
+            state.phase.clone(),
             Style::default()
                 .fg(phase_color)
                 .add_modifier(Modifier::BOLD),
-        ),
-        Span::raw("   [q] quit  [r] reset"),
-    ])];
-    let sched = Paragraph::new(sched_text)
-        .block(Block::default().title(" Scheduler ").borders(Borders::ALL));
+        ));
+        footer.push(Span::raw("  "));
+    }
+    footer.push(Span::raw(format!(
+        " elapsed: {}m   [q] quit  [r] reset",
+        state.tick / 6
+    )));
+    let sched =
+        Paragraph::new(vec![Line::from(footer)]).block(Block::default().borders(Borders::ALL));
     f.render_widget(sched, chunks[4]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::telemetry::client::GpuEntry;
+
+    fn snapshot(source: Option<&str>, gpus: &[(&str, u64, u64)]) -> TelemetrySnapshot {
+        let json = serde_json::json!({
+            "source": source,
+            "gpu_utilization": gpus.iter().map(|(key, current, peak)| serde_json::json!({
+                "key": key, "current_bytes": current, "peak_bytes": peak,
+            })).collect::<Vec<_>>(),
+        });
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn the_label_follows_the_source_the_daemon_states() {
+        assert_eq!(Mode::of_source(Some("nvidia-smi")), Mode::Live);
+        assert_eq!(Mode::of_source(Some("simulator")), Mode::Simulated);
+        assert_eq!(Mode::of_source(Some("none")), Mode::NoGpu);
+        // A daemon that does not say is not taken at its word.
+        assert_eq!(Mode::of_source(None), Mode::Unlabelled);
+        assert_eq!(Mode::of_source(Some("something else")), Mode::Unlabelled);
+
+        // Only real figures may be called live, and invented ones say so.
+        for mode in [
+            Mode::Connecting,
+            Mode::Simulated,
+            Mode::NoGpu,
+            Mode::Unlabelled,
+            Mode::Demo,
+        ] {
+            assert!(!mode.label().contains("LIVE"), "{mode:?}");
+        }
+        assert!(Mode::Live.label().contains("LIVE"));
+        assert!(Mode::Simulated.label().contains("invented"));
+        assert!(Mode::Demo.label().contains("invented"));
+    }
+
+    #[test]
+    fn simulated_figures_are_shown_as_invented_not_live() {
+        let mut state = DashboardState::new_connected();
+        let mut snap = snapshot(Some("simulator"), &[("1000:0", 78 << 30, 79 << 30)]);
+        snap.cuda_latency_p50_us = 245.0;
+        state.apply_snapshot(&snap);
+        assert_eq!(state.mode, Mode::Simulated);
+        assert!(state.mode.invented());
+        assert!(state.probe_lines()[0].contains("p50=245us"));
+    }
+
+    #[test]
+    fn a_machine_without_a_gpu_shows_no_figures() {
+        let mut state = DashboardState::new_connected();
+        state.apply_snapshot(&snapshot(Some("none"), &[]));
+        assert_eq!(state.mode, Mode::NoGpu);
+        assert!(state.gpus.is_empty());
+        assert!(state.gpu_note().contains("no NVIDIA driver"));
+        let shown = [state.training_lines(), state.probe_lines()]
+            .concat()
+            .join("\n");
+        assert!(!shown.chars().any(|c| c.is_ascii_digit()), "{shown}");
+    }
+
+    #[test]
+    fn what_is_not_measured_is_not_printed_as_zero() {
+        let mut state = DashboardState::new_connected();
+        let gib = 1u64 << 30;
+        state.apply_snapshot(&snapshot(
+            Some("nvidia-smi"),
+            &[("0:1", 20 * gib, 80 * gib), ("0:0", 60 * gib, 80 * gib)],
+        ));
+        assert_eq!(state.mode, Mode::Live);
+        // In the order of the GPUs, with memory as the share shown.
+        let shown: Vec<(u32, u8)> = state.gpus.iter().map(|g| (g.id, g.percent)).collect();
+        assert_eq!(shown, [(0, 75), (1, 25)]);
+        assert!((state.gpus[0].mem_total_gb - 80.0).abs() < 0.01);
+        assert!(state.probe_lines()[0].starts_with(" Not measured"));
+        assert!(state.training_lines()[0].starts_with(" Not shown here"));
+        let text = [state.training_lines(), state.probe_lines()]
+            .concat()
+            .join("\n");
+        assert!(
+            !text.contains("p50=") && !text.chars().any(|c| c.is_ascii_digit()),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn an_entry_without_a_total_is_left_out() {
+        let mut state = DashboardState::new_connected();
+        let entry = GpuEntry {
+            key: "0:0".into(),
+            current_bytes: 5,
+            peak_bytes: 0,
+        };
+        let mut snap = snapshot(Some("nvidia-smi"), &[]);
+        snap.gpu_utilization.push(entry);
+        state.apply_snapshot(&snap);
+        assert!(state.gpus.is_empty());
+    }
+
+    #[test]
+    fn the_demo_is_labelled_and_only_the_demo_has_training_figures() {
+        let mut state = DashboardState::new_demo();
+        state.demo_tick();
+        assert_eq!(state.mode, Mode::Demo);
+        assert!(state.training_lines()[0].contains("loss:"));
+        assert!(state.probe_lines()[1].contains("PCIe"));
+    }
 }

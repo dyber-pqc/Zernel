@@ -1,0 +1,86 @@
+#!/bin/sh
+# Put Zernel's repository among apt's sources, unless this machine already
+# has it.
+#
+# On a Zernel image nothing else names the repository, and this writes
+# /etc/apt/sources.list.d/zernel.sources from the copy in
+# /usr/share/zernel-archive. On another Debian or Ubuntu system a person
+# has added the repository by hand before installing this package
+# (docs/install-on-debian-ubuntu.md): the source under whatever name and
+# with the key wherever they chose. A second source of the same repository
+# would make apt warn on every update, or stop altogether when the two
+# name different key files ("Conflicting values set for option
+# Signed-By"), so then nothing is written. The ML-DSA check (check-mldsa)
+# finds the repository from either.
+#
+# The repository's password is not in this package. A .deb stays in apt's
+# download cache, which every user can read, and versions up to
+# 0.1.0+20261228T015527Z carried the password inside. The image build
+# writes /etc/apt/auth.conf.d/zernel.conf (root only) itself; on another
+# system a person adds it by hand. A login file already there, written by
+# an earlier version of this package or by a person, is left as it is.
+#
+# The source is not one of dpkg's configuration files, so a file of the
+# same name that someone wrote before the package came is never asked
+# about, and an install never stops at a question. A later version of this
+# package replaces it only while it is exactly as an earlier version wrote
+# it.
+set -e
+
+HOST=apt.dyber.org
+STATE=/var/lib/zernel-archive
+SOURCE=/etc/apt/sources.list.d/zernel.sources
+
+md5() {
+    md5sum < "$1" | cut -d' ' -f1
+}
+
+# ours <file>: did this package write <file>, and is it unchanged since?
+# Versions up to 0.1.0+20261117T052213Z shipped both files as
+# configuration files of dpkg's, which dpkg still lists, marked obsolete,
+# with the checksum they had then.
+ours() {
+    current=$(md5 "$1")
+    [ "$current" = "$(cat "$STATE/${1##*/}.md5" 2> /dev/null)" ] && return 0
+    dpkg-query -W -f='${Conffiles}\n' zernel-archive 2> /dev/null |
+        awk -v file="$1" -v sum="$current" '$1 == file && $2 == sum { found = 1 } END { exit !found }'
+}
+
+# put <file> <mode>: write <file> from the package's copy and remember it.
+put() {
+    install -m "$2" /usr/share/zernel-archive/"${1##*/}" "$1.zernel-new"
+    mv -f "$1.zernel-new" "$1"
+    mkdir -p "$STATE"
+    md5 "$1" > "$STATE/${1##*/}.md5"
+}
+
+# Another apt source, in either format, that names Zernel's repository.
+other_source() {
+    for file in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+        [ -f "$file" ] && [ "$file" != "$SOURCE" ] || continue
+        if grep -Eq "^[^#]*://$HOST([:/[:space:]]|\$)" "$file"; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+if [ "$1" = configure ]; then
+    if [ -e "$SOURCE" ]; then
+        # Somebody's own file is left as it is.
+        if ours "$SOURCE"; then
+            put "$SOURCE" 0644
+        fi
+    elif other_source; then
+        echo "zernel-archive: this machine already has a source for $HOST, so no second one is added."
+    else
+        put "$SOURCE" 0644
+    fi
+
+    # Earlier versions of this package carried the repository's password,
+    # and their .deb files in apt's download cache can be read by every
+    # user. Take them out; apt does not need them.
+    rm -f /var/cache/apt/archives/zernel-archive_*.deb
+fi
+
+#DEBHELPER#

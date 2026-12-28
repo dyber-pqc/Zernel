@@ -1,0 +1,105 @@
+#!/bin/sh
+# Check the ML-DSA signature of Zernel's repository index after an apt update.
+# Copyright (C) 2026 Dyber, Inc.
+#
+# apt checks the index of Zernel's repository (InRelease) with its Ed25519
+# signature, as it checks every repository. The index is signed a second
+# time with ML-DSA-65 (zernel pqc), which apt cannot check. apt runs this
+# after every update that succeeded (/etc/apt/apt.conf.d/50zernel-mldsa).
+#
+# It looks at every index apt holds of Zernel's repository, whichever
+# source file named it: the one this package adds, or one a person added
+# by hand under any name. For each it fetches the ML-DSA signature through
+# apt itself (so the same address, password and proxy are used), and checks
+# it with the public key on this machine. When a signature cannot be
+# fetched or does not hold, every index of the repository is taken away,
+# so that apt offers nothing from it until an update brings one that
+# holds, and the update ends with an error that says why.
+#
+# The index that last passed is kept with its signature. When apt could
+# not reach the repository (no network, a wrong password) it keeps the
+# index it had, and this checks that index again against the kept
+# signature instead of fetching one it cannot reach.
+
+HOST=apt.dyber.org
+KEY=/usr/share/zernel-archive/zernel-apt-mldsa.pub.pem
+LISTS=/var/lib/apt/lists
+KEPT=/var/lib/zernel-archive
+
+refuse() {
+    echo "Zernel updates refused: $1." >&2
+    echo "Nothing from $HOST is offered until an update brings an index whose ML-DSA signature holds." >&2
+    rm -f "$LISTS/$HOST"_* "$LISTS/$HOST":*
+    rm -f /var/cache/apt/pkgcache.bin /var/cache/apt/srcpkgcache.bin
+    exit 1
+}
+
+# The address an index file of apt's came from. apt names the files of a
+# repository after its address without the scheme and the password, each
+# / made a _ and each _ written %5f. Zernel's repository is served over
+# HTTPS only.
+address() {
+    name=${1##*/}
+    name=${name%_InRelease}
+    name=${name%_Release}
+    printf 'https://%s' "$(printf '%s' "$name" | sed 's,_,/,g; s,%5[fF],_,g')"
+}
+
+# An index taken without InRelease (from Release and Release.gpg) has
+# nothing the ML-DSA signature covers.
+found=no
+for index in "$LISTS/$HOST"_* "$LISTS/$HOST":*; do
+    [ -f "$index" ] || continue
+    case "$index" in
+        *_InRelease) found=yes ;;
+        *_Release)
+            [ -f "${index%_Release}_InRelease" ] ||
+                refuse "apt took the index of $(address "$index") without its InRelease, which the ML-DSA signature covers"
+            ;;
+    esac
+done
+
+# No index of Zernel's repository: nothing was taken from it to check.
+[ "$found" = yes ] || exit 0
+
+WORK=$(mktemp -d) || refuse "there is no place for the check"
+trap 'rm -rf "$WORK"' EXIT
+# apt fetches as its own user, which must be able to write here.
+chmod 0755 "$WORK"
+chown _apt "$WORK" 2> /dev/null || true
+
+# Earlier versions kept a single index at the top of $KEPT.
+rm -f "$KEPT/InRelease" "$KEPT/InRelease.zernel-sig" "$KEPT/address"
+
+for index in "$LISTS/$HOST"_*_InRelease "$LISTS/$HOST":*_InRelease; do
+    [ -f "$index" ] || continue
+    ADDRESS=$(address "$index")
+    STORE="$KEPT/${index##*/}"
+    STORE=${STORE%_InRelease}
+
+    rm -f "$WORK/InRelease" "$WORK/InRelease.zernel-sig"
+    cp "$index" "$WORK/InRelease" || refuse "the index of $ADDRESS could not be read"
+    if [ -f "$STORE/InRelease" ] && [ -f "$STORE/InRelease.zernel-sig" ] && cmp -s "$WORK/InRelease" "$STORE/InRelease"; then
+        # The same index as last time: its signature is already here.
+        cp "$STORE/InRelease.zernel-sig" "$WORK/InRelease.zernel-sig" || refuse "the kept signature of $ADDRESS could not be read"
+    else
+        /usr/lib/apt/apt-helper download-file "$ADDRESS/InRelease.zernel-sig" "$WORK/InRelease.zernel-sig" > "$WORK/fetch.log" 2>&1 ||
+            refuse "the ML-DSA signature of $ADDRESS could not be fetched ($(tail -n 1 "$WORK/fetch.log"))"
+    fi
+
+    # Checked every time, the kept signature too.
+    if ! zernel pqc verify "$WORK/InRelease" --pub "$KEY" > "$WORK/check.log" 2>&1; then
+        rm -rf "$STORE"
+        refuse "the ML-DSA signature of $ADDRESS does not hold ($(head -n 1 "$WORK/check.log"))"
+    fi
+
+    # Keep the index that passed, with its signature, for the next update.
+    # Not keeping them only means fetching the signature again next time.
+    if mkdir -p "$STORE" 2> /dev/null && chmod 0755 "$KEPT" "$STORE" &&
+        cp "$WORK/InRelease.zernel-sig" "$STORE/InRelease.zernel-sig.new" &&
+        cp "$WORK/InRelease" "$STORE/InRelease.new"; then
+        mv -f "$STORE/InRelease.zernel-sig.new" "$STORE/InRelease.zernel-sig"
+        mv -f "$STORE/InRelease.new" "$STORE/InRelease"
+    fi
+done
+exit 0

@@ -1,0 +1,26 @@
+# Zernel's firewall: inbound connections only for SSH and what is allowed.
+# Copyright (C) 2026 Dyber, Inc.
+#
+# Allow a port:  sudo zernel secure firewall allow 8443/tcp [--from 10.0.0.0/8]
+# See what is in: sudo zernel secure firewall
+# Turn it off:   sudo systemctl disable --now zernel-firewall
+
+[Unit]
+Description=Zernel firewall
+Documentation=https://github.com/dyber-pqc/Zernel/blob/main/docs/hardening.md
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/zernel-firewall/zernel-firewall start
+ExecReload=/usr/lib/zernel-firewall/zernel-firewall reload
+ExecStop=/usr/lib/zernel-firewall/zernel-firewall stop
+ProtectSystem=full
+ProtectHome=yes
+
+[Install]
+WantedBy=sysinit.target

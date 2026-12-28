@@ -53,7 +53,7 @@ jobs:
           <head>
             <meta charset=\"utf-8\">
             <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
-            <title>${title} — Zernel</title>
+            <title>${title} | Zernel</title>
             <style>
               body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; max-width: 900px; margin: 0 auto; padding: 20px; background: #0f172a; color: #e2e8f0; }
               a { color: #22d3ee; }
@@ -73,7 +73,7 @@ jobs:
             </style>
           </head>
           <body>
-            <nav><a href=\"../\" class=\"back\">← Zernel Docs</a></nav>
+            <nav><a href=\"../\" class=\"back\">Zernel Docs</a></nav>
           ''' + html + '''
             <hr style=\"border-color: #334155; margin-top: 48px;\">
             <p style=\"color: #475569; font-size: 12px;\">Copyright © 2026 Dyber, Inc.</p>
@@ -122,8 +122,10 @@ jobs:
                 <ul>
                   <li><a href="docs/architecture.html">Architecture Overview</a></li>
                   <li><a href="docs/installation.html">Installation Guide</a></li>
-                  <li><a href="docs/scheduler.html">ML Scheduler Deep-Dive</a></li>
-                  <li><a href="docs/ebpf.html">eBPF Observability</a></li>
+                  <li><a href="docs/scheduler.html">Scheduling Policy for Training Runs</a></li>
+                  <li><a href="docs/ebpf.html">GPU Telemetry (zerneld)</a></li>
+                  <li><a href="docs/hardening.html">Hardening</a></li>
+                  <li><a href="docs/install-on-debian-ubuntu.html">Install on Debian and Ubuntu</a></li>
                   <li><a href="docs/cli.html">CLI Reference</a></li>
                   <li><a href="docs/configuration.html">Configuration</a></li>
                   <li><a href="docs/kernel-config.html">Kernel Config</a></li>
@@ -141,7 +143,7 @@ jobs:
                 </ul>
               </div>
             </div>
-            <footer>Zernel — Copyright &copy; 2026 <a href="https://dyber.org">Dyber, Inc.</a></footer>
+            <footer>Zernel, powered by Dyber. Copyright &copy; 2026 <a href="https://dyber.org">Dyber, Inc.</a></footer>
           </body>
           </html>
           HTMLEOF

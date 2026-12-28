@@ -1,0 +1,5 @@
+apt/zernel.sources                 usr/share/zernel-archive
+apt/50zernel-mldsa                 etc/apt/apt.conf.d
+keys/zernel-archive-keyring.pgp    usr/share/keyrings
+keys/zernel-apt-mldsa.pub.pem      usr/share/zernel-archive
+lib/check-mldsa                    usr/lib/zernel-archive

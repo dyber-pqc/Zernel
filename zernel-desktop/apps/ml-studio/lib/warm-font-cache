@@ -1,0 +1,62 @@
+#!/bin/sh
+# Build the editor's font cache for every user of the machine.
+# Copyright (C) 2026 Dyber, Inc.
+#
+# The editor carries its own copy of the font library, and that copy keeps
+# its cache in another format than the one the system keeps. With no cache
+# in its format, the editor reads every font on the machine the first time
+# a user starts it, and shows no window until it is done: over a minute and
+# a half on the live image, which has about 800 MB of fonts.
+#
+# Started as root, the editor writes that cache to /var/cache/fontconfig,
+# where every user's editor then finds it. So this starts it once, without
+# a display, waits until it has got as far as its own data folder (it reads
+# the fonts before that), and stops it.
+#
+# Run by the package when it is installed and whenever fonts or the editor
+# change (debian/zernel-ml-studio.triggers). It never fails an installation:
+# without the cache the editor still works, and only its first start is slow.
+
+EDITOR=/usr/share/codium/codium
+LIMIT=300
+
+[ "$(id -u)" = 0 ] || exit 0
+[ -x "$EDITOR" ] || exit 0
+[ -d /var/cache/fontconfig ] || exit 0
+# The editor needs these to start at all. A package can be installed where
+# they are missing, for example in a tree that is being put together.
+[ -r /proc/self/stat ] || exit 0
+
+WORK="$(mktemp -d)" || exit 0
+stop() {
+    pkill -f -- "--user-data-dir=$WORK/data" 2> /dev/null
+    sleep 1
+    pkill -9 -f -- "--user-data-dir=$WORK/data" 2> /dev/null
+    rm -rf "$WORK"
+}
+trap stop EXIT
+trap 'exit 0' INT TERM
+mkdir -p "$WORK/home"
+
+# A cache is good for a folder of fonts as long as the folder has the time
+# the cache remembers. When an image is put together, every file time later
+# than the start of the build is set back to that start as the image is
+# packed, and the build says so with SOURCE_DATE_EPOCH. The font library
+# knows the variable and then remembers that time instead of the real one.
+# Without it, a cache built here would be thrown away on the first start.
+set -- HOME="$WORK/home" PATH=/usr/sbin:/usr/bin:/sbin:/bin
+if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+    set -- "$@" SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH"
+fi
+
+env -i "$@" \
+    "$EDITOR" --ozone-platform=headless --no-sandbox --disable-gpu \
+    --disable-dev-shm-usage --user-data-dir="$WORK/data" > /dev/null 2>&1 &
+PID=$!
+
+WAITED=0
+while [ "$WAITED" -lt "$LIMIT" ] && [ ! -e "$WORK/data/code.lock" ] && kill -0 "$PID" 2> /dev/null; do
+    sleep 2
+    WAITED=$((WAITED + 2))
+done
+exit 0

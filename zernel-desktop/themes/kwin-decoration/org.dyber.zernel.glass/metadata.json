@@ -1,0 +1,17 @@
+{
+    "KPackageStructure": "KWin/Decoration",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Email": "engineering@dyber.org",
+                "Name": "Dyber, Inc."
+            }
+        ],
+        "Description": "Translucent glass window frames, powered by Dyber",
+        "Id": "org.dyber.zernel.glass",
+        "License": "GPL-2.0-only",
+        "Name": "Zernel Glass",
+        "Version": "0.3",
+        "Website": "https://dyber.org"
+    }
+}

@@ -1,0 +1,5 @@
+# Zernel runs the Linux kernel the base distribution publishes in its
+# backports suite, because that kernel has sched_ext (CONFIG_SCHED_CLASS_EXT),
+# which Zernel's CPU scheduling policy needs. See zernel-kernel.pref for
+# what is taken from here.
+deb http://deb.debian.org/debian trixie-backports main non-free-firmware

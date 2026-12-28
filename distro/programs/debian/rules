@@ -1,0 +1,28 @@
+#!/usr/bin/make -f
+# The programs are built by the image build (distro/iso/build-iso.sh, step
+# 4) and staged into bin/ and system/ beside this directory before the
+# packages are made. Nothing is compiled here.
+
+%:
+	dh $@
+
+override_dh_auto_build override_dh_auto_test override_dh_auto_install:
+
+# No packages of debug symbols: the image has no use for them.
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym
+
+# zerneld and the firewall run from boot. The readiness daemon is started
+# over D-Bus when asked, the dashboard only when someone enables it, and the
+# scheduling policy only when switched on with `zernel sched on`.
+override_dh_installsystemd:
+	dh_installsystemd -pzerneld -pzernel-firewall
+	dh_installsystemd -pzernel-pqcd -pzernel-dashboard -pzernel-scheduler --no-enable --no-start
+
+# A checkout on a Windows filesystem marks every file executable: data is
+# 0644, whatever it was in the tree.
+execute_after_dh_fixperms:
+	find debian -path '*/usr/lib/systemd/*' -type f -exec chmod 0644 {} +
+	find debian -path '*/usr/share/*' -type f -exec chmod 0644 {} +
+	find debian -path '*/etc/*' -type f -exec chmod 0644 {} +
+	chmod 0755 debian/zernel-firewall/usr/lib/zernel-firewall/zernel-firewall

@@ -51,12 +51,17 @@ Description: Zernel web dashboard — browser-based ML monitoring
 Package: zernel-desktop
 Architecture: amd64 arm64
 Depends: ${misc:Depends}, zernel-cli, zerneld, zernel-dashboard,
- gnome-core, gdm3, gnome-terminal, nautilus
-Recommends: zernel-scheduler, firefox-esr, gnome-system-monitor
-Description: Zernel desktop — GNOME-based ML workstation
- Complete GNOME desktop environment configured for ML development.
- Includes Zernel GPU indicator extension for the top bar, dark theme,
- and pre-configured applications for ML workflows.
+ plasma-desktop, plasma-workspace, sddm, konsole, dolphin,
+ zernel-desktop-settings
+Recommends: zernel-scheduler, firefox-esr, plasma-systemmonitor
+Description: Zernel desktop: KDE Plasma workstation, powered by Dyber
+ Complete KDE Plasma 6 desktop environment with the Zernel Lattice Glass
+ look. Includes the Zernel GPU Monitor panel widget and pre-configured
+ applications for ML workflows.
+ .
+ The theme, widgets and default settings are built from zernel-desktop/
+ (packages zernel-desktop-theme, zernel-plasma-widgets and
+ zernel-desktop-settings).
 
 Package: zernel-ml-stack
 Architecture: amd64 arm64

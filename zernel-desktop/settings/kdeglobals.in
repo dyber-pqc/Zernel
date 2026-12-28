@@ -1,0 +1,23 @@
+# Zernel desktop defaults for every user.
+# A user's own ~/.config/kdeglobals overrides anything set here.
+#
+# The color groups at the end of the installed file are generated from
+# themes/colorschemes/ZernelAeroLattice.colors by tools/gen-kdeglobals.sh.
+
+[General]
+ColorScheme=ZernelAeroLattice
+font=Selawik,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+menuFont=Selawik,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+toolBarFont=Selawik,9,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+smallestReadableFont=Selawik,8,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+fixed=B612 Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+
+[KDE]
+LookAndFeelPackage=org.dyber.zernel.lattice
+widgetStyle=kvantum
+
+[Icons]
+Theme=breeze
+
+[WM]
+activeFont=Selawik,10,-1,5,600,0,0,0,0,0,0,0,0,0,0,1

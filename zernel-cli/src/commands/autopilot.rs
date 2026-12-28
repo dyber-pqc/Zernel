@@ -48,32 +48,38 @@ impl AutopilotState {
     }
 
     fn check_loss_divergence(&mut self) {
-        if self.losses.len() < 10 {
+        // A loss that is no longer a number, said once when it happens. The
+        // script is not stopped: that is for whoever watches it to decide.
+        let count = self.losses.len();
+        if let Some(last) = self.losses.last() {
+            let was_a_number = count < 2 || self.losses[count - 2].is_finite();
+            if !last.is_finite() && was_a_number {
+                let msg = format!(
+                    "Step {}: the loss is no longer a number ({last}).",
+                    self.step
+                );
+                self.warnings.push(msg.clone());
+                println!("  AUTOPILOT: {msg}");
+                println!("  Fix: reduce learning rate, check data for corrupted samples,");
+                println!("       or enable gradient clipping: torch.nn.utils.clip_grad_norm_");
+            }
+        }
+
+        if count < 10 {
             return;
         }
-        let recent = &self.losses[self.losses.len() - 5..];
-        let earlier = &self.losses[self.losses.len() - 10..self.losses.len() - 5];
+        let recent = &self.losses[count - 5..];
+        let earlier = &self.losses[count - 10..count - 5];
         let recent_avg: f64 = recent.iter().sum::<f64>() / 5.0;
         let earlier_avg: f64 = earlier.iter().sum::<f64>() / 5.0;
 
         if recent_avg > earlier_avg * 1.5 {
             let msg = format!(
-                "Step {}: Loss diverging ({:.4} → {:.4}). Consider reducing learning rate.",
+                "Step {}: Loss diverging ({:.4} to {:.4}). Consider reducing learning rate.",
                 self.step, earlier_avg, recent_avg
             );
             self.warnings.push(msg.clone());
-            println!("  ⚠ AUTOPILOT: {msg}");
-        }
-
-        // Check for NaN
-        if let Some(last) = self.losses.last() {
-            if last.is_nan() || last.is_infinite() {
-                let msg = format!("Step {}: NaN/Inf detected in loss! Stopping.", self.step);
-                self.warnings.push(msg.clone());
-                println!("  🛑 AUTOPILOT: {msg}");
-                println!("  Fix: reduce learning rate, check data for corrupted samples,");
-                println!("       or enable gradient clipping: torch.nn.utils.clip_grad_norm_");
-            }
+            println!("  AUTOPILOT: {msg}");
         }
     }
 

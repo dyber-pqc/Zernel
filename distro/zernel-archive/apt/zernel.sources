@@ -1,0 +1,10 @@
+# Zernel's own apt repository: updates of zernel, ML Studio, the desktop
+# and the other Zernel packages. Added by the zernel-archive package.
+# apt checks its index with the Ed25519 key below; Zernel checks it again
+# with ML-DSA after every update (/usr/lib/zernel-archive/check-mldsa).
+# The user name and password are in /etc/apt/auth.conf.d/zernel.conf.
+Types: deb
+URIs: https://apt.dyber.org
+Suites: preview
+Components: main
+Signed-By: /usr/share/keyrings/zernel-archive-keyring.pgp

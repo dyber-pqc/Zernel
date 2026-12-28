@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Zernel Dashboard
+Comment=ML monitoring dashboard
+Exec=xdg-open http://localhost:3000
+Icon=utilities-system-monitor
+Categories=System;Monitor;
+Terminal=false

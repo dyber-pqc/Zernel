@@ -42,7 +42,7 @@ cargo test --workspace
 
 | Crate | License | Description |
 |-------|---------|-------------|
-| `zernel-scheduler` | GPL-2.0 | sched_ext ML-aware CPU scheduler |
+| `zernel-scheduler` | GPL-2.0 | Starts Zernel's CPU scheduling policy (scx_layered on sched_ext) |
 | `zernel-ebpf` | GPL-2.0 | eBPF observability daemon |
 | `zernel-cli` | Proprietary | Terminal-native CLI IDE |
 | `distro/` | GPL-2.0 | Kernel config, sysctl, packages |

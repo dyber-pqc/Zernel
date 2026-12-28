@@ -1,0 +1,31 @@
+#!/usr/bin/make -f
+
+ICON = debian/zernel-ml-studio/usr/share/codium/resources/app/resources/linux/code.png
+# The faint picture in an empty editor: the editor keeps it in two places.
+LETTERPRESS = debian/zernel-ml-studio/usr/share/codium/resources/app/out/media debian/zernel-ml-studio/usr/share/codium/resources/app/out/vs/workbench/browser/parts/editor/media
+# The small picture at the start of the title bar, also in two places.
+TITLE_ICONS = debian/zernel-ml-studio/usr/share/codium/resources/app/out/media debian/zernel-ml-studio/usr/share/codium/resources/app/out/vs/workbench/browser/media
+
+%:
+	dh $@
+
+# The picture the editor shows in its window and its About box, from the
+# Zernel ML Studio app icon (lib/zernel-ml-studio.svg), which also goes at
+# the start of the title bar, and the one in an empty editor
+# (lib/letterpress), all written by
+# zernel-desktop/brand/build_marks.py. They take the place of VSCodium's,
+# which are put aside (debian/zernel-ml-studio.preinst).
+execute_after_dh_install:
+	install -d $(dir $(ICON))
+	rsvg-convert -w 512 -h 512 lib/zernel-ml-studio.svg -o $(ICON)
+	for dir in $(LETTERPRESS); do install -d $$dir && install -m 0644 lib/letterpress/*.svg $$dir/; done
+	for dir in $(TITLE_ICONS); do install -d $$dir && install -m 0644 lib/zernel-ml-studio.svg $$dir/code-icon.svg; done
+
+# Everything under /usr/share and /etc is data: scripts the editor reads, a
+# launcher, settings, keys. None of it is executable, whatever mode the
+# files had in the source tree. The programs are the font cache helper and
+# the script that names the editor.
+execute_after_dh_fixperms:
+	find debian/zernel-ml-studio/usr/share debian/zernel-ml-studio/etc -type f -exec chmod 0644 {} +
+	chmod 0755 debian/zernel-ml-studio/usr/lib/zernel-ml-studio/warm-font-cache
+	chmod 0755 debian/zernel-ml-studio/usr/lib/zernel-ml-studio/name-editor

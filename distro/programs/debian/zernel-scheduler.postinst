@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+
+# Builds before December 2026 enabled zernel-scheduler.service at boot,
+# when the service did not schedule anything. It now starts Zernel's
+# scheduling policy, which runs only once someone switches it on with
+# `zernel sched on`, so an update from such a build switches it off.
+if [ "$1" = "configure" ] && [ -n "$2" ] && dpkg --compare-versions "$2" lt "0.1.0+20261201"; then
+    deb-systemd-helper disable zernel-scheduler.service > /dev/null || true
+fi
+
+#DEBHELPER#
+
+exit 0

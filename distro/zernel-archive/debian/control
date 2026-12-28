@@ -1,0 +1,26 @@
+Source: zernel-archive
+Section: admin
+Priority: optional
+Maintainer: "Dyber, Inc." <engineering@dyber.org>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://dyber.org
+Vcs-Browser: https://github.com/dyber-pqc/Zernel
+Vcs-Git: https://github.com/dyber-pqc/Zernel.git
+
+Package: zernel-archive
+Architecture: all
+Depends: ${misc:Depends}, apt, zernel-cli
+Description: Zernel's apt repository and its keys
+ Adds Zernel's own apt repository, apt.dyber.org, from which zernel, Zernel
+ ML Studio, the desktop and the other Zernel packages are updated.
+ .
+ apt checks the repository's index with its Ed25519 signature. The index
+ is signed again with ML-DSA-65, and after every apt update this package
+ checks that signature with zernel pqc. When it does not hold, nothing
+ from the repository is offered until an update brings an index whose
+ signature holds.
+ .
+ The repository asks for a user name and password, which this package
+ brings in /etc/apt/auth.conf.d/zernel.conf when it was built with them.

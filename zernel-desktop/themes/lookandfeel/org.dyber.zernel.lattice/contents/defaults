@@ -1,0 +1,47 @@
+[kdeglobals][General]
+ColorScheme=ZernelAeroLattice
+font=Selawik,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+menuFont=Selawik,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+toolBarFont=Selawik,9,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+smallestReadableFont=Selawik,8,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+fixed=B612 Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+
+[kdeglobals][WM]
+activeFont=Selawik,10,-1,5,600,0,0,0,0,0,0,0,0,0,0,1
+
+[kdeglobals][KDE]
+# Kvantum draws the widgets, with the ZernelGlass theme that
+# /etc/xdg/Kvantum/kvantum.kvconfig selects (zernel-desktop-settings)
+widgetStyle=kvantum
+
+[kdeglobals][Icons]
+# Switch to Zernel once the icon theme exists (Phase 7)
+Theme=breeze
+
+[plasmarc][Theme]
+name=ZernelGlass
+
+[kwinrc][org.kde.kdecoration2]
+library=org.kde.kwin.aurorae
+theme=org.dyber.zernel.glass
+ButtonsOnLeft=M
+ButtonsOnRight=IAX
+
+[kwinrc][Plugins]
+blurEnabled=true
+contrastEnabled=true
+
+[kwinrc][TabBox]
+LayoutName=org.dyber.zernel.switcher
+
+[kwinrc][WindowSwitcher]
+LayoutName=org.dyber.zernel.switcher
+
+[kcminputrc][Mouse]
+cursorTheme=breeze_cursors
+
+[Wallpaper]
+Image=ZernelLattice
+
+[KSplash]
+Theme=org.dyber.zernel.lattice

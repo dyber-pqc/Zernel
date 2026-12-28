@@ -1,0 +1,4 @@
+# Zernel desktop defaults: KDE's Welcome Center is not part of Zernel.
+# If it is installed anyway, it stays out of the way at login.
+[General]
+ShouldShow=false

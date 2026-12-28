@@ -1,0 +1,112 @@
+#!/bin/sh
+# zernel-derive-widgets: build Zernel's window bar and window switcher
+# from the ones Plasma and KWin have installed.
+# Copyright (C) 2026 Dyber, Inc.
+#
+# Usage: zernel-derive-widgets [remove]
+#
+# Two pieces of the desktop print window titles exactly as programs send
+# them, "Home, long dash, Dolphin", and have no setting to change that:
+#
+#   the window buttons on the taskbar   Plasma's task manager
+#   the Alt+Tab window switcher         KWin's thumbnail grid
+#
+# In both, the title is one line in the middle of a large file. Rather
+# than carry copies that would drift from what Plasma and KWin ship, this
+# script makes the copies on the machine, from the installed files, and
+# changes that one line to go through Zernel's title formatter
+# (windowtitle.js: "Dolphin: Home").
+#
+# dpkg runs it when zernel-plasma-widgets is configured and again whenever
+# either original is installed or upgraded (see debian/*.triggers).
+#
+# If an original no longer has the line this script knows, its copy is
+# still made and still works, with the original's titles. The ISO build
+# stops on that (distro/iso/hooks/03-plasma-setup.hook.chroot).
+set -eu
+
+DATA=${ZERNEL_DERIVE_DATA:-/usr/share/zernel-desktop/derived}
+ROOT=${ZERNEL_DERIVE_ROOT:-}
+
+BAR_SOURCE=$ROOT/usr/share/plasma/plasmoids/org.kde.plasma.taskmanager
+BAR_TARGET=$ROOT/usr/share/plasma/plasmoids/org.dyber.zernel.tasks
+SWITCHER_SOURCE=$ROOT/usr/share/kwin/tabbox/thumbnail_grid
+SWITCHER_TARGET=$ROOT/usr/share/kwin/tabbox/org.dyber.zernel.switcher
+
+say() {
+    echo "zernel-derive-widgets: $*" >&2
+}
+
+# start <source> <target> <metadata>: a fresh copy of the original under
+# <target>.new, with Zernel's metadata. False if there is no original.
+start() {
+    rm -rf "$2.new"
+    if [ ! -d "$1/contents/ui" ]; then
+        say "$1 is not installed, so there is nothing to build $(basename "$2") from"
+        rm -rf "$2"
+        return 1
+    fi
+    mkdir -p "$2.new"
+    cp -R "$1/contents" "$2.new/contents"
+    cp "$DATA/$3" "$2.new/metadata.json"
+}
+
+# finish <target>: put the new copy in place.
+finish() {
+    chmod -R u=rwX,go=rX "$1.new"
+    rm -rf "$1"
+    mv "$1.new" "$1"
+}
+
+# format_title <file> <import-after> <title> <formatter-path>
+# Changes the line "<indent>text: <title>" to go through the formatter,
+# and imports the formatter after the line <import-after>. Both must be
+# there, and the title line exactly once.
+format_title() {
+    pattern=$(printf '%s' "$3" | sed 's/[.]/\\./g')
+    if grep -qxF "$2" "$1" && [ "$(grep -cx " *text: $pattern" "$1")" -eq 1 ]; then
+        sed -i \
+            -e "s|^\\( *\\)text: $pattern\$|\\1text: ZernelTitle.format($3)|" \
+            -e "\\|^$2\$|a import \"$4\" as ZernelTitle" \
+            "$1"
+    else
+        say "$1 is not the file this script knows."
+        say "Its window titles stay as they are until this script is updated."
+    fi
+}
+
+window_bar() {
+    start "$BAR_SOURCE" "$BAR_TARGET" window-bar.metadata.json || return 0
+    mkdir -p "$BAR_TARGET.new/contents/ui/code"
+    cp "$DATA/windowtitle.js" "$BAR_TARGET.new/contents/ui/code/zerneltitle.js"
+    format_title "$BAR_TARGET.new/contents/ui/Task.qml" \
+        'import "code/tools.js" as TaskTools' model.display code/zerneltitle.js
+
+    # The copy has its own widget id, and Plasma looks for translations
+    # under that id. There are none, so every string is pointed back at
+    # the task manager's.
+    domain=plasma_applet_org.kde.plasma.taskmanager
+    find "$BAR_TARGET.new/contents" -name '*.qml' -exec sed -i -E \
+        -e "s/(^|[^A-Za-z0-9_.])i18n\\(/\\1i18nd(\"$domain\", /g" \
+        -e "s/(^|[^A-Za-z0-9_.])i18nc\\(/\\1i18ndc(\"$domain\", /g" \
+        -e "s/(^|[^A-Za-z0-9_.])i18np\\(/\\1i18ndp(\"$domain\", /g" \
+        -e "s/(^|[^A-Za-z0-9_.])i18ncp\\(/\\1i18ndcp(\"$domain\", /g" \
+        {} +
+    finish "$BAR_TARGET"
+}
+
+switcher() {
+    start "$SWITCHER_SOURCE" "$SWITCHER_TARGET" switcher.metadata.json || return 0
+    cp "$DATA/windowtitle.js" "$SWITCHER_TARGET.new/contents/ui/zerneltitle.js"
+    format_title "$SWITCHER_TARGET.new/contents/ui/main.qml" \
+        'import QtQuick' model.caption zerneltitle.js
+    finish "$SWITCHER_TARGET"
+}
+
+if [ "${1:-}" = remove ]; then
+    rm -rf "$BAR_TARGET" "$BAR_TARGET.new" "$SWITCHER_TARGET" "$SWITCHER_TARGET.new"
+    exit 0
+fi
+
+window_bar
+switcher

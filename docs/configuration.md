@@ -8,49 +8,46 @@ Zernel components are configured via TOML files and environment variables.
 
 ## Scheduler Configuration
 
-**File**: `/etc/zernel/scheduler.toml`
+**File**: `/usr/share/zernel/scheduler/layers.json`, or
+`/etc/zernel/scheduler/layers.json` when that exists.
 
-Generate defaults: `zernel-scheduler --dump-config`
-
-```toml
-[general]
-phase_eval_interval_ms = 100    # How often to re-evaluate task phases
-gpu_poll_interval_ms = 500      # How often to poll GPU utilization
-max_tracked_tasks = 65536       # Maximum tracked tasks
-log_level = "info"              # Log level
-
-[phase_detection]
-io_wait_threshold = 0.3         # I/O wait fraction for DataLoading detection
-optimizer_burst_max_ns = 5000000 # Max CPU burst (ns) for OptimizerStep (5ms)
-gpu_idle_threshold = 10         # GPU util % below which GPU is "idle"
-gpu_active_threshold = 80       # GPU util % above which GPU is "active"
-phase_stability_count = 3       # Consecutive samples before phase transition
-nccl_detection_enabled = false  # Enable NCCL collective detection
-
-[numa]
-enabled = true                  # Enable NUMA-aware CPU selection
-gpu_affinity = true             # Prefer CPUs near task's GPU
-memory_affinity = true          # Prefer CPUs near task's memory
-
-[multi_tenant]
-enabled = false                 # Enable multi-tenant scheduling
-default_priority_class = "normal"
-
-[telemetry]
-metrics_port = 9093             # Prometheus metrics port (0 = disabled)
-push_interval_ms = 1000         # Telemetry push interval
-```
+The layers of Zernel's CPU scheduling policy, in scx_layered's format.
+Check a changed file with `zernel-scheduler --check-config --layers FILE`.
+See [scheduler.md](scheduler.md).
 
 ## zerneld Configuration
 
 Currently configured via command-line flags and environment variables:
 
-| Setting | Default | Description |
-|---------|---------|-------------|
-| Prometheus port | 9091 | `--metrics-port` (planned) |
-| WebSocket port | 9092 | `--ws-port` (planned) |
-| Push interval | 1000ms | `--push-interval` (planned) |
-| Simulate mode | false | `--simulate` |
+| Setting | Default | Flag | Environment |
+|---------|---------|------|-------------|
+| Address to listen on | 127.0.0.1 | `--listen` | `ZERNEL_LISTEN` |
+| Token file | none | `--token-file` | `ZERNEL_TOKEN_FILE` |
+| Prometheus port | 9091 | `--metrics-port` | `ZERNEL_METRICS_PORT` |
+| WebSocket port | 9092 | `--ws-port` | `ZERNEL_WS_PORT` |
+| Push interval | 1000 ms | `--push-interval-ms` | `ZERNEL_PUSH_INTERVAL_MS` |
+| Simulate mode | off | `--simulate` | |
+
+zerneld answers only this machine unless it is told otherwise, and programs
+on this machine (ML Studio, `zernel watch`, `zernel doctor`, the
+dashboard) need nothing more. To let other machines read the figures,
+listen on another address with a token:
+
+```bash
+sudo install -m 600 /dev/null /etc/zernel/zerneld.token
+openssl rand -hex 24 | sudo tee /etc/zernel/zerneld.token > /dev/null
+sudo systemctl edit zerneld    # add, under [Service]:
+#   Environment=ZERNEL_LISTEN=0.0.0.0
+#   Environment=ZERNEL_TOKEN_FILE=/etc/zernel/zerneld.token
+sudo zernel secure firewall allow 9091/tcp --from 10.0.0.0/8
+```
+
+zerneld refuses to start on an address other than 127.0.0.1 or ::1
+without a token, and refuses a token file that other users can read or a
+token shorter than 24 characters. Other machines then present the token as
+`Authorization: Bearer <token>` (Prometheus: `authorization: { credentials_file: ... }`)
+or as `?token=<token>`; without it they get 401. `/health` answers
+everyone who can reach the port and says only that zerneld is up.
 
 ## CLI Configuration
 
@@ -89,7 +86,7 @@ auto_log = true          # Auto-extract metrics from stdout
 | Variable | Default | Used By | Description |
 |----------|---------|---------|-------------|
 | `ZERNEL_LOG` | varies | All | Log level filter (e.g., `zernel=debug`) |
-| `ZERNEL_SCHEDULER_CONFIG` | `/etc/zernel/scheduler.toml` | Scheduler | Config file path |
+| `ZERNEL_SCHEDULER_LAYERS` | `/etc/zernel/scheduler/layers.json`, else `/usr/share/zernel/scheduler/layers.json` | Scheduler | Layers file |
 
 ## Kernel sysctl
 
@@ -103,4 +100,3 @@ See [kernel-config.md](kernel-config.md) for the full list of tuned parameters.
 |------|---------|----------|
 | 9091 | zerneld Prometheus metrics | HTTP |
 | 9092 | zerneld WebSocket telemetry | WebSocket |
-| 9093 | Scheduler metrics (planned) | HTTP |

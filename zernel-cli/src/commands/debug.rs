@@ -1,25 +1,34 @@
-// Copyright (C) 2026 Dyber, Inc. — Proprietary
+// Copyright (C) 2026 Dyber, Inc. Proprietary.
 
-//! zernel debug — ML training debugger
+//! zernel debug: questions to ask when training goes wrong.
+//!
+//! What needs PyTorch is asked by `zernel-cli/python/debug.py`, which is
+//! part of the program as it is written there.
 
 use anyhow::{Context, Result};
 use clap::Subcommand;
 use std::process::Command;
 
+const DEBUG_PY: &str = include_str!("../../python/debug.py");
+
 #[derive(Subcommand)]
 pub enum DebugCommands {
     /// Analyze why training is slow
     WhySlow,
-    /// Trace GPU out-of-memory errors
+    /// Free and used memory of every GPU, and ways to need less of it
     Oom,
-    /// Detect NaN gradients and trace to the source
+    /// Run a script with PyTorch's anomaly detection, which names the
+    /// operation that produced a NaN
     Nan {
-        /// Training script to run with NaN detection
+        /// Training script to run
         script: String,
+        /// Arguments for the script
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
     },
     /// Detect NCCL deadlocks / straggler ranks
     Hang,
-    /// Verify a checkpoint file
+    /// What a checkpoint file holds: entries, shapes, kinds, size
     Checkpoint {
         /// Path to checkpoint file
         path: String,
@@ -31,15 +40,6 @@ pub enum DebugCommands {
         #[arg(trailing_var_arg = true)]
         args: Vec<String>,
     },
-}
-
-fn run_python(code: &str) -> Result<String> {
-    let output = Command::new("python3")
-        .args(["-c", code])
-        .output()
-        .with_context(|| "python3 not found")?;
-    Ok(String::from_utf8_lossy(&output.stdout).to_string()
-        + &String::from_utf8_lossy(&output.stderr))
 }
 
 pub async fn run(cmd: DebugCommands) -> Result<()> {
@@ -64,13 +64,13 @@ pub async fn run(cmd: DebugCommands) -> Result<()> {
                     if f.len() >= 4 {
                         let util: u32 = f[1].parse().unwrap_or(0);
                         let diagnosis = if util < 30 {
-                            "LOW — likely data loading bottleneck"
+                            "LOW, likely a data loading bottleneck"
                         } else if util < 70 {
-                            "MEDIUM — possible data pipeline or CPU bottleneck"
+                            "MEDIUM, possibly a data pipeline or CPU bottleneck"
                         } else {
-                            "GOOD — GPU well utilized"
+                            "GOOD, the GPU is well used"
                         };
-                        println!("  GPU {}: {}% — {}", f[0], util, diagnosis);
+                        println!("  GPU {}: {}%: {}", f[0], util, diagnosis);
                     }
                 }
             } else {
@@ -91,11 +91,11 @@ pub async fn run(cmd: DebugCommands) -> Result<()> {
                         let load_val: f64 = load.parse().unwrap_or(0.0);
                         let pct = (load_val / cores as f64 * 100.0) as u32;
                         let diagnosis = if pct > 90 {
-                            "HIGH — CPU may be bottleneck (data preprocessing?)"
+                            "HIGH, the CPU may be the bottleneck (data preprocessing?)"
                         } else {
                             "OK"
                         };
-                        println!("  Load: {load} ({cores} cores, {pct}% utilized) — {diagnosis}");
+                        println!("  Load: {load} ({cores} cores, {pct}% utilized): {diagnosis}");
                     }
                 }
             }
@@ -126,18 +126,15 @@ pub async fn run(cmd: DebugCommands) -> Result<()> {
                                 .unwrap_or(0);
                         }
                     }
-                    let used_pct = if total > 0 {
-                        ((total - available) * 100 / total) as u32
-                    } else {
-                        0
-                    };
+                    let used_pct =
+                        ((total - available) * 100).checked_div(total).unwrap_or(0) as u32;
                     let diagnosis = if used_pct > 90 {
-                        "HIGH — may cause swap/OOM"
+                        "HIGH, may cause swapping or out-of-memory kills"
                     } else {
                         "OK"
                     };
                     println!(
-                        "  {used_pct}% used ({} / {} GB) — {diagnosis}",
+                        "  {used_pct}% used ({} / {} GB): {diagnosis}",
                         (total - available) / 1048576,
                         total / 1048576
                     );
@@ -154,44 +151,37 @@ pub async fn run(cmd: DebugCommands) -> Result<()> {
                 "  - If GPU memory near limit: reduce batch size or use gradient checkpointing"
             );
             println!("  - If CPU is bottleneck: move preprocessing to GPU or use faster storage");
-            println!("  - Run: zernel bench dataloader  — to measure data pipeline throughput");
-            println!("  - Run: zernel gpu top  — to monitor GPU usage in real-time");
+            println!(
+                "  - Run: zernel bench dataloader <folder>   to measure reading through a DataLoader"
+            );
+            println!("  - Run: zernel gpu top   to watch GPU use as it happens");
         }
 
         DebugCommands::Oom => {
-            println!("GPU OOM Debugger");
+            println!("GPU memory");
             println!("{}", "=".repeat(60));
+            super::bench::run_torch_program(DEBUG_PY, &["oom"])?;
             println!();
-
-            let out = run_python(
-                "import torch; \
-                 for i in range(torch.cuda.device_count()): \
-                     total=torch.cuda.get_device_properties(i).total_mem/(1024**3); \
-                     reserved=torch.cuda.memory_reserved(i)/(1024**3); \
-                     allocated=torch.cuda.memory_allocated(i)/(1024**3); \
-                     free=total-reserved; \
-                     print(f'GPU {i}: {allocated:.1f}/{total:.1f} GB allocated, {free:.1f} GB free')"
-            )?;
-            println!("{out}");
-
-            println!("Tips to fix OOM:");
-            println!("  1. Reduce batch_size");
-            println!("  2. Use torch.cuda.amp (mixed precision) — halves memory");
-            println!("  3. Use gradient_checkpointing_enable() — trades compute for memory");
-            println!("  4. Use DeepSpeed ZeRO Stage 2/3 — shards optimizer states");
-            println!("  5. Use model.to(dtype=torch.bfloat16)");
-            println!("  6. Set PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True");
+            println!("Ways to need less GPU memory:");
+            println!("  1. A smaller batch size");
+            println!("  2. Mixed precision (torch.autocast)");
+            println!("  3. Gradient checkpointing, where the model offers it");
+            println!("  4. Loading the model in a smaller number type, such as bfloat16");
+            println!(
+                "  5. PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True, against fragmentation"
+            );
         }
 
-        DebugCommands::Nan { script } => {
-            println!("NaN Detector — running {script} with anomaly detection...");
-            let code = format!(
-                "import torch; torch.autograd.set_detect_anomaly(True); exec(open('{script}').read())"
-            );
-            let status = Command::new("python3").args(["-c", &code]).status()?;
-            if !status.success() {
-                println!("Script exited with error — check output above for NaN source.");
+        DebugCommands::Nan { script, args } => {
+            if !std::path::Path::new(&script).is_file() {
+                anyhow::bail!("script not found: {script}");
             }
+            println!("Running {script} with PyTorch's anomaly detection. This is slow.");
+            let mut all = vec!["nan", script.as_str()];
+            all.extend(args.iter().map(String::as_str));
+            println!("If a NaN appears, the error that stops the script names the operation.");
+            println!();
+            super::bench::run_torch_program(DEBUG_PY, &all)?;
         }
 
         DebugCommands::Hang => {
@@ -209,34 +199,28 @@ pub async fn run(cmd: DebugCommands) -> Result<()> {
         }
 
         DebugCommands::Checkpoint { path } => {
-            println!("Verifying checkpoint: {path}");
-            let out = run_python(&format!(
-                "import torch, os; \
-                 ckpt=torch.load('{path}', map_location='cpu', weights_only=False); \
-                 if isinstance(ckpt, dict): \
-                     print(f'Type: dict with {{len(ckpt)}} keys'); \
-                     for k in list(ckpt.keys())[:20]: \
-                         v=ckpt[k]; \
-                         if hasattr(v,'shape'): print(f'  {{k}}: {{v.dtype}} {{list(v.shape)}}'); \
-                         else: print(f'  {{k}}: {{type(v).__name__}}'); \
-                     if len(ckpt)>20: print(f'  ... and {{len(ckpt)-20}} more keys'); \
-                 else: print(f'Type: {{type(ckpt).__name__}}'); \
-                 size=os.path.getsize('{path}')/(1024**3); \
-                 print(f'Size: {{size:.2f}} GB')"
-            ))?;
-            println!("{out}");
+            if !std::path::Path::new(&path).is_file() {
+                anyhow::bail!("checkpoint not found: {path}");
+            }
+            println!("Checkpoint: {path}");
+            super::bench::run_torch_program(DEBUG_PY, &["checkpoint", &path])?;
         }
 
         DebugCommands::Trace { script, args } => {
             println!("Running {script} with enhanced tracing...");
-            let mut cmd = Command::new("python3");
+            let mut cmd = crate::python::command();
             cmd.args(["-u", &script]);
             cmd.args(&args);
             cmd.env("CUDA_LAUNCH_BLOCKING", "1");
             cmd.env("TORCH_SHOW_CPP_STACKTRACES", "1");
-            let status = cmd.status()?;
+            let status = cmd.status().with_context(|| {
+                format!("Python could not be started ({})", crate::python::display())
+            })?;
             if !status.success() {
-                println!("Script exited with code {}", status.code().unwrap_or(-1));
+                anyhow::bail!(
+                    "The script ended with exit code {}.",
+                    status.code().unwrap_or(-1)
+                );
             }
         }
     }

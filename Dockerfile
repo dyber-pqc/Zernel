@@ -6,7 +6,9 @@
 #   Stage 2: Runtime image with NVIDIA CUDA base
 #
 # Build:  docker build -t zernel .
-# Run:    docker run --gpus all -p 9091:9091 -p 9092:9092 zernel
+# Run:    docker run --gpus all --network host zernel
+#         zerneld answers 127.0.0.1 only (docs/configuration.md); with the
+#         host's network that is the host's own 127.0.0.1:9091 and :9092.
 
 # ============================================================
 # Stage 1: Builder
@@ -54,7 +56,7 @@ RUN mkdir -p /etc/zernel /root/.zernel
 # Ports: Prometheus metrics, WebSocket telemetry, Dashboard
 EXPOSE 9091 9092 3000
 
-# Default: run zerneld in simulate mode
-# Override with: docker run zernel zernel-scheduler
+# Default: zerneld reporting the GPUs the container was given
+# (docker run --gpus all). Without a GPU it reports that there is none.
+# For invented figures to develop against: docker run zernel --simulate
 ENTRYPOINT ["zerneld"]
-CMD ["--simulate"]

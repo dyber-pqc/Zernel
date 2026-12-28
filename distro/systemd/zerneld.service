@@ -1,4 +1,4 @@
-# Zernel eBPF Observability Daemon
+# Zernel GPU telemetry daemon
 # Copyright (C) 2026 Dyber, Inc.
 #
 # Install: sudo cp zerneld.service /etc/systemd/system/
@@ -7,14 +7,21 @@
 # Logs:    journalctl -u zerneld -f
 
 [Unit]
-Description=Zernel eBPF Observability Daemon
+# It reads GPU memory from nvidia-smi. The eBPF probes in the source tree
+# are not part of the build yet (docs/ml-audit.md), so the name does not
+# promise them.
+Description=Zernel GPU telemetry daemon
 Documentation=https://github.com/dyber-pqc/Zernel/blob/main/docs/ebpf.md
 After=network.target nvidia-persistenced.service
 Wants=nvidia-persistenced.service
+# Without the NVIDIA driver there is nothing to report, so it is not
+# started. systemctl status then says this condition was not met. It
+# starts by itself on the first boot after the driver is installed.
+ConditionPathExists=/usr/bin/nvidia-smi
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/zerneld
+ExecStart=/usr/bin/zerneld
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=30
@@ -23,6 +30,12 @@ TimeoutStopSec=30
 Environment=ZERNEL_LOG=zernel_ebpf=info
 Environment=ZERNEL_METRICS_PORT=9091
 Environment=ZERNEL_WS_PORT=9092
+# This machine only. To let other machines read the figures, add a drop-in
+# (systemctl edit zerneld) with ZERNEL_LISTEN=0.0.0.0 and
+# ZERNEL_TOKEN_FILE=/etc/zernel/zerneld.token (chmod 600, 24 characters or
+# more); they then present the token, and the port has to be allowed in the
+# firewall (zernel secure firewall allow 9091).
+Environment=ZERNEL_LISTEN=127.0.0.1
 
 # BPF requires elevated privileges
 AmbientCapabilities=CAP_SYS_ADMIN CAP_BPF CAP_PERFMON CAP_NET_ADMIN

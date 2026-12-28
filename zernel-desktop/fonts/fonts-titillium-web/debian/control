@@ -1,0 +1,20 @@
+Source: fonts-titillium-web
+Section: fonts
+Priority: optional
+Maintainer: "Dyber, Inc." <engineering@dyber.org>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://fonts.google.com/specimen/Titillium+Web
+
+Package: fonts-titillium-web
+Architecture: all
+Multi-Arch: foreign
+Depends: ${misc:Depends}
+Description: Titillium Web sans-serif display font
+ Titillium Web is an open source sans-serif typeface from the Accademia di
+ Belle Arti di Urbino, released under the SIL Open Font License 1.1. It is
+ the display font of the Zernel desktop: headings and the login screen.
+ .
+ This package contains the unmodified upstream TrueType files: ExtraLight,
+ Light, Regular, SemiBold and Bold, each with an italic, and Black.

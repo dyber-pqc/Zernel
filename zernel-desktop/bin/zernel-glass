@@ -1,0 +1,153 @@
+#!/bin/sh
+# zernel-glass: translucent glass with blur, or solid tints.
+# Copyright (C) 2026 Dyber, Inc.
+#
+# Usage: zernel-glass on|off|auto|status
+#
+#   on      translucent taskbar, popups and window frames, blurred behind
+#   off     reduced transparency: the same shapes in solid tints, no blur
+#   auto    glass where the graphics hardware can blur cheaply, solid
+#           tints on software rendering (most virtual machines)
+#   status  print the saved choice and what is in effect
+#
+# "zernel-glass login" runs at the start of each session and applies the
+# saved choice. The choice is kept in ~/.config/zernelrc. Until a choice
+# is made it is "on": glass is the Zernel look, and it also works, if more
+# slowly, on software rendering.
+set -eu
+
+usage() {
+    sed -n '5,11p' "$0" | cut -c3-
+}
+
+kwin() {
+    dbus-send --session --print-reply=literal --dest=org.kde.KWin "$@" 2> /dev/null
+}
+
+# True when KWin draws with a software renderer.
+software_rendering() {
+    kwin /KWin org.kde.KWin.supportInformation |
+        grep -qiE 'OpenGL renderer string:.*(llvmpipe|softpipe|swrast)'
+}
+
+# Wait for the Plasma shell, which starts alongside the session.
+wait_for_shell() {
+    tries=0
+    while [ "$tries" -lt 40 ]; do
+        if dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus \
+                org.freedesktop.DBus.NameHasOwner string:org.kde.plasmashell 2> /dev/null | grep -q 'boolean true'; then
+            return 0
+        fi
+        tries=$((tries + 1))
+        sleep 0.5
+    done
+    return 1
+}
+
+# want glass|solid: the settings that go with it
+want() {
+    if [ "$1" = glass ]; then
+        blur=true decoration=org.dyber.zernel.glass plasma=ZernelGlass opacity=translucent
+    else
+        blur=false decoration=org.dyber.zernel.glass.solid plasma=ZernelGlassSolid opacity=opaque
+    fi
+}
+
+# settled glass|solid: true when the session is already set up that way.
+# A window frame or Plasma theme that is not one of Zernel's is the
+# person's own choice and counts as settled.
+settled() {
+    want "$1"
+    [ "$(kreadconfig6 --file kwinrc --group Plugins --key blurEnabled)" = "$blur" ] || return 1
+    case "$(kreadconfig6 --file kwinrc --group org.kde.kdecoration2 --key theme)" in
+        "$decoration") ;;
+        org.dyber.zernel.glass*) return 1 ;;
+    esac
+    case "$(kreadconfig6 --file plasmarc --group Theme --key name)" in
+        "$plasma") ;;
+        ZernelGlass*) return 1 ;;
+    esac
+    return 0
+}
+
+# apply glass|solid
+apply() {
+    want "$1"
+
+    kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled "$blur"
+    kwriteconfig6 --file kwinrc --group Plugins --key contrastEnabled "$blur"
+
+    # Swap the window frame only if it is one of Zernel's: a frame the
+    # person picked themselves is theirs to keep.
+    case "$(kreadconfig6 --file kwinrc --group org.kde.kdecoration2 --key theme)" in
+        org.dyber.zernel.glass*)
+            kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key theme "$decoration"
+            ;;
+    esac
+
+    # The same for the Plasma theme. It has a twin that is solid in every
+    # variant, because Plasma does not look again for blur while it runs.
+    case "$(kreadconfig6 --file plasmarc --group Theme --key name)" in
+        ZernelGlass*)
+            plasma-apply-desktoptheme "$plasma" > /dev/null 2>&1 || true
+            ;;
+    esac
+
+    kwin /KWin org.kde.KWin.reconfigure > /dev/null || true
+    for effect in blur contrast; do
+        if [ "$blur" = true ]; then
+            kwin /Effects org.kde.kwin.Effects.loadEffect "string:$effect" > /dev/null || true
+        else
+            kwin /Effects org.kde.kwin.Effects.unloadEffect "string:$effect" > /dev/null || true
+        fi
+    done
+
+    if wait_for_shell; then
+        dbus-send --session --print-reply --dest=org.kde.plasmashell /PlasmaShell \
+            org.kde.PlasmaShell.evaluateScript \
+            "string:var all = panels(); for (var i = 0; i < all.length; i++) { all[i].opacity = '$opacity'; }" \
+            > /dev/null 2>&1 || true
+    fi
+
+    kwriteconfig6 --file zernelrc --group Glass --key effective "$1"
+}
+
+# look <choice>: glass or solid, whichever the choice comes to here
+look() {
+    case "$1" in
+        on) echo glass ;;
+        off) echo solid ;;
+        *)
+            if software_rendering; then
+                echo solid
+            else
+                echo glass
+            fi
+            ;;
+    esac
+}
+
+case "${1:-}" in
+    on|off|auto)
+        kwriteconfig6 --file zernelrc --group Glass --key mode "$1"
+        apply "$(look "$1")"
+        ;;
+    login)
+        # Most sessions start the way the choice wants them. Then there is
+        # nothing to do, and nothing to slow the login down.
+        target=$(look "$(kreadconfig6 --file zernelrc --group Glass --key mode --default on)")
+        if settled "$target"; then
+            kwriteconfig6 --file zernelrc --group Glass --key effective "$target"
+        else
+            apply "$target"
+        fi
+        ;;
+    status)
+        echo "choice: $(kreadconfig6 --file zernelrc --group Glass --key mode --default on)"
+        echo "in effect: $(kreadconfig6 --file zernelrc --group Glass --key effective --default unknown)"
+        ;;
+    *)
+        usage
+        exit 2
+        ;;
+esac

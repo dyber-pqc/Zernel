@@ -78,7 +78,20 @@
 
 All metrics are exposed at `http://localhost:9091/metrics`.
 
+The first metric says where the others come from. Read it before the rest:
+
+| `zernel_telemetry_source{source=...}` | What follows |
+|---|---|
+| `nvidia-smi` | GPU memory of this machine, read from `nvidia-smi`. `gpu_memory_peak_bytes` is the GPU's total memory, and `pid` is 0 |
+| `simulator` | Invented figures. Only when `zerneld` was started with `--simulate` |
+| `none` | No NVIDIA driver was found. No other series is exported |
+
+The CUDA, NCCL and DataLoader series below are filled in only by the simulator. The eBPF probes that would measure them are in the source tree and are not part of the build ([ml-audit.md](ml-audit.md)).
+
 ```
+# Where the figures come from
+zernel_telemetry_source{source}
+
 # GPU Memory
 zernel_gpu_memory_used_bytes{pid, gpu_id}
 zernel_gpu_memory_peak_bytes{pid, gpu_id}
@@ -103,17 +116,20 @@ zerneld pushes JSON snapshots to connected clients at a configurable interval (d
 
 ```json
 {
+  "source": "nvidia-smi",
   "gpu_utilization": [
-    {"key": "1000:0", "current_bytes": 83886080000, "peak_bytes": 83886080000}
+    {"key": "0:0", "current_bytes": 4294967296, "peak_bytes": 25757220864}
   ],
-  "cuda_latency_p50_us": 142.0,
-  "cuda_latency_p99_us": 891.0,
-  "nccl_allreduce_p50_ms": 34.0,
-  "nccl_allreduce_p99_ms": 67.0,
-  "dataloader_wait_p50_ms": 8.0,
+  "cuda_latency_p50_us": 0.0,
+  "cuda_latency_p99_us": 0.0,
+  "nccl_allreduce_p50_ms": 0.0,
+  "nccl_allreduce_p99_ms": 0.0,
+  "dataloader_wait_p50_ms": 0.0,
   "last_update_ms": 1711800000000
 }
 ```
+
+`source` is `nvidia-smi`, `simulator` or `none`, as in the metrics. A reader must not present figures as measured unless it is `nvidia-smi`. With `nvidia-smi`, `gpu_utilization` holds memory: `current_bytes` in use and `peak_bytes` in total for each GPU. The five timings are 0 because nothing measures them; treat that as "not measured".
 
 Connect with any WebSocket client:
 
@@ -124,19 +140,21 @@ websocat ws://localhost:9092
 ## Running zerneld
 
 ```bash
-# Development mode (simulated telemetry, no BPF)
-zerneld --simulate
-
-# Production mode (requires Linux + root)
+# On a machine with the NVIDIA driver: this machine's GPU memory
 sudo zerneld
 
-# Custom ports
-ZERNEL_LOG=debug zerneld --simulate
+# Invented figures to develop against. Every output is labelled as simulated
+zerneld --simulate
+
+# More logging
+ZERNEL_LOG=debug zerneld
 ```
+
+`zerneld` never invents figures by itself. Started without `--simulate` on a machine with no NVIDIA driver, it reports `source="none"` and nothing else. The service `zerneld.service` is not started at all there: it has `ConditionPathExists=/usr/bin/nvidia-smi`, and starts by itself on the first boot after the driver is installed.
 
 ## Grafana Integration
 
-Import the Zernel dashboard from `docs/grafana-dashboard.json` (coming soon) or create a Prometheus data source pointing to `http://zernel-host:9091`.
+Import the Zernel dashboard from `docs/grafana-dashboard.json` (coming soon) or create a Prometheus data source pointing to `http://127.0.0.1:9091` on the same machine. zerneld answers other machines only with a token: see [configuration.md](configuration.md#zerneld-configuration).
 
 ## Alert Configuration
 

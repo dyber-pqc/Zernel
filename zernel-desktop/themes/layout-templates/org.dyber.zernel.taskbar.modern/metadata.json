@@ -1,0 +1,20 @@
+{
+    "KPackageStructure": "Plasma/LayoutTemplate",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Dyber, Inc."
+            }
+        ],
+        "Category": "",
+        "Description": "Centered launcher and app icons, tray and clock at the right",
+        "Id": "org.dyber.zernel.taskbar.modern",
+        "License": "GPL-2.0",
+        "Name": "Zernel Modern Centered Taskbar",
+        "Website": "https://dyber.org"
+    },
+    "X-Plasma-ContainmentCategories": [
+        "panel"
+    ],
+    "X-Plasma-Shell": "plasmashell"
+}

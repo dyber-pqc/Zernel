@@ -1,0 +1,5 @@
+# Zernel desktop default: the Kvantum theme that draws Qt widgets.
+# A user's own ~/.config/Kvantum/kvantum.kvconfig takes its place.
+
+[General]
+theme=ZernelGlass

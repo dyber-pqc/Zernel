@@ -1,0 +1,32 @@
+#!/bin/sh
+# Before the files of this package are put in place: move aside the files
+# of VSCodium that this package replaces, so that its own can take their
+# names: the launcher, the picture the editor shows in its window and its
+# About box, the one it shows in an empty editor and the one at the start
+# of its title bar. dpkg keeps the record, puts later versions of them
+# aside as well, and gives them back when this package is removed (postrm).
+set -e
+
+LAUNCHER=/usr/share/applications/com.visualstudio.CodeOSS.desktop
+ICON=/usr/share/codium/resources/app/resources/linux/code.png
+# The faint picture in an empty editor, which the editor keeps in two places.
+LETTERPRESS=""
+for dir in /usr/share/codium/resources/app/out/media /usr/share/codium/resources/app/out/vs/workbench/browser/parts/editor/media; do
+    for variant in light dark hcLight hcDark; do
+        LETTERPRESS="$LETTERPRESS $dir/letterpress-$variant.svg"
+    done
+done
+# The small picture at the start of the title bar, also in two places.
+TITLE_ICONS="/usr/share/codium/resources/app/out/media/code-icon.svg /usr/share/codium/resources/app/out/vs/workbench/browser/media/code-icon.svg"
+
+case "$1" in
+    install | upgrade)
+        # --quiet: on every update dpkg-divert would otherwise print one
+        # "Leaving 'diversion of ...'" line for each of these files.
+        for file in "$LAUNCHER" "$ICON" $LETTERPRESS $TITLE_ICONS; do
+            dpkg-divert --quiet --package zernel-ml-studio --add --rename --divert "$file.vscodium" "$file"
+        done
+        ;;
+esac
+
+#DEBHELPER#

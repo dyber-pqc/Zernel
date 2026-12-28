@@ -1,0 +1,2 @@
+bin/zerneld usr/bin
+system/zerneld.service usr/lib/systemd/system

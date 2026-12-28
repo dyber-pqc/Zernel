@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Zernel Lattice wallpaper. Original artwork, Copyright (C) 2026 Dyber, Inc.
+
+  Source of truth for the default desktop background. PNGs are rendered
+  from this file at package build time (tools/render-wallpaper.sh).
+  Values follow design/tokens.json, themes.aeroLattice.wallpaper, laid out
+  on a 1920 x 1080 canvas.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <defs>
+    <!-- linear-gradient(160deg, #0d4166 0%, #062640 55%, #03152a 100%) -->
+    <linearGradient id="base" gradientUnits="userSpaceOnUse" x1="674.15" y1="-245.37" x2="1245.85" y2="1325.37">
+      <stop offset="0" stop-color="#0d4166"/>
+      <stop offset="0.55" stop-color="#062640"/>
+      <stop offset="1" stop-color="#03152a"/>
+    </linearGradient>
+    <!-- radial ellipse 60% x 50% at 22% 28%, cyan, fades out at 70% -->
+    <radialGradient id="glowA" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(422.4 302.4) scale(1152 540)">
+      <stop offset="0" stop-color="#6ed7ff" stop-opacity="0.55"/>
+      <stop offset="0.7" stop-color="#6ed7ff" stop-opacity="0"/>
+    </radialGradient>
+    <!-- radial ellipse 55% x 60% at 78% 72%, teal, fades out at 70% -->
+    <radialGradient id="glowB" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(1497.6 777.6) scale(1056 648)">
+      <stop offset="0" stop-color="#1ec8aa" stop-opacity="0.42"/>
+      <stop offset="0.7" stop-color="#1ec8aa" stop-opacity="0"/>
+    </radialGradient>
+    <!-- hexagonal lattice, cell 56 x 97 -->
+    <pattern id="lattice" width="56" height="97" patternUnits="userSpaceOnUse">
+      <path d="M28 0 L56 16 L56 48 L28 64 L0 48 L0 16 Z M28 64 L28 97" fill="none" stroke="#a0e6ff" stroke-opacity="0.07" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <rect width="1920" height="1080" fill="url(#base)"/>
+  <rect width="1920" height="1080" fill="url(#glowB)"/>
+  <rect width="1920" height="1080" fill="url(#glowA)"/>
+  <rect width="1920" height="1080" fill="url(#lattice)"/>
+
+  <!-- light streak -->
+  <path d="M-60 777.6 C 360 561.6, 840 885.6, 1320 604.8 S 1920 410.4, 2040 453.6" fill="none" stroke="#ffffff" stroke-opacity="0.07" stroke-width="80"/>
+  <path d="M-60 756 C 360 540, 840 864, 1320 583.2 S 1920 388.8, 2040 432" fill="none" stroke="#bef5ff" stroke-opacity="0.35" stroke-width="1.5"/>
+  <path d="M-60 820.8 C 384 604.8, 864 928.8, 1344 648 S 1920 464.4, 2040 507.6" fill="none" stroke="#bef5ff" stroke-opacity="0.18" stroke-width="1"/>
+</svg>

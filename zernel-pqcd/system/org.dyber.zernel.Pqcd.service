@@ -1,0 +1,7 @@
+# D-Bus activation: the first call to org.dyber.zernel.Pqcd starts
+# zernel-pqcd.service.
+[D-BUS Service]
+Name=org.dyber.zernel.Pqcd
+Exec=/bin/false
+User=root
+SystemdService=zernel-pqcd.service

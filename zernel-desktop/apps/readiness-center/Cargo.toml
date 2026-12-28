@@ -1,0 +1,25 @@
+[package]
+name = "zernel-readiness-center"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license = "LicenseRef-Zernel-Enterprise"
+description = "Zernel Readiness Center: the post-quantum readiness console of this machine"
+
+[[bin]]
+name = "zernel-readiness-center"
+path = "src/main.rs"
+
+[dependencies]
+# The same native toolkit and version as QuantaWatch Desktop, which this
+# console grows out of, so its pages can be brought over as they are made
+# fit for Zernel. It draws its own widgets: no webview and no browser.
+eframe = "0.29"
+egui = "0.29"
+egui_extras = "0.29"
+# Everything shown comes from the readiness service, as its own types.
+zernel-pqcd = { path = "../../../zernel-pqcd" }
+anyhow.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+chrono = { version = "0.4", features = ["serde"] }

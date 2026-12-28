@@ -177,19 +177,16 @@ info "Step 5/7: Building Zernel..."
 
 cd "$ZERNEL_DIR"
 
-# Build scheduler with BPF support (only on Linux with sched_ext)
+# The scheduling policy: zernel-scheduler, and scx_layered from the
+# sched-ext project, which it starts (docs/scheduler.md).
+cargo build --release -p zernel-scheduler 2>&1 | tail -3
 if [ -f /sys/kernel/sched_ext/state ]; then
-    # Generate vmlinux.h from running kernel
-    if command -v bpftool &>/dev/null; then
-        bpftool btf dump file /sys/kernel/btf/vmlinux format c > \
-            zernel-scheduler/src/bpf/vmlinux.h 2>/dev/null || true
-    fi
-
-    info "  Building with BPF scheduler support..."
-    cargo build --release -p zernel-scheduler --features bpf 2>&1 | tail -3
+    info "  Building scx_layered..."
+    bash distro/scripts/build-scx.sh /tmp/zernel-scx /tmp/zernel-scx-cache
+    install -D -m 0755 /tmp/zernel-scx/scx_layered /usr/libexec/zernel/scx_layered
+    install -D -m 0644 zernel-scheduler/layers.json /usr/share/zernel/scheduler/layers.json
 else
-    info "  Building without BPF (sched_ext not available, need kernel 6.12+)"
-    cargo build --release -p zernel-scheduler 2>&1 | tail -3
+    info "  This kernel has no sched_ext: the scheduling policy cannot run on it"
 fi
 
 # Build CLI and other crates
@@ -230,43 +227,9 @@ info "  PyTorch: $PYTORCH_VER, CUDA: $CUDA_OK"
 
 info "Step 7/7: Starting Zernel services..."
 
-# Create config directory
+# The scheduling policy is not started: it is switched on by whoever wants
+# it (docs/scheduler.md).
 mkdir -p /etc/zernel
-if [ ! -f /etc/zernel/scheduler.toml ]; then
-    cat > /etc/zernel/scheduler.toml << 'CONF'
-[general]
-phase_eval_interval_ms = 100
-gpu_poll_interval_ms = 500
-
-[phase_detection]
-io_wait_threshold = 0.3
-gpu_active_threshold = 80
-gpu_idle_threshold = 10
-phase_stability_count = 3
-
-[numa]
-gpu_affinity = true
-
-[multi_tenant]
-enabled = false
-CONF
-fi
-
-# Start scheduler (if sched_ext available)
-if [ -f /sys/kernel/sched_ext/state ] && [ -f /usr/local/bin/zernel-scheduler ]; then
-    pkill -f zernel-scheduler 2>/dev/null || true
-    sleep 1
-    nohup zernel-scheduler > /var/log/zernel-scheduler.log 2>&1 &
-    sleep 2
-
-    SCHED_STATE=$(cat /sys/kernel/sched_ext/state 2>/dev/null)
-    if [ "$SCHED_STATE" = "enabled" ]; then
-        SCHED_OPS=$(cat /sys/kernel/sched_ext/root/ops 2>/dev/null)
-        info "  sched_ext scheduler: $SCHED_OPS (ACTIVE)"
-    else
-        warn "  sched_ext scheduler failed to attach (state: $SCHED_STATE)"
-    fi
-fi
 
 # Start accelerator daemon
 if [ -f "$ZERNEL_DIR/zernel-accel/zernel_accel.py" ]; then
@@ -286,7 +249,7 @@ info "Zernel deployment complete!"
 info "============================================================"
 echo
 info "Verify:"
-info "  cat /sys/kernel/sched_ext/root/ops    # Should print 'zernel'"
+info "  sudo zernel-scheduler --check-config  # The scheduling policy's layers"
 info "  zernel gpu status                     # GPU overview"
 info "  zernel optimize scan                  # Environment audit"
 echo

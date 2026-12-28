@@ -1,0 +1,17 @@
+{
+    "KPackageStructure": "KWin/Decoration",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Email": "engineering@dyber.org",
+                "Name": "Dyber, Inc."
+            }
+        ],
+        "Description": "Zernel window frames in solid tints, for reduced transparency",
+        "Id": "org.dyber.zernel.glass.solid",
+        "License": "GPL-2.0-only",
+        "Name": "Zernel Glass (solid)",
+        "Version": "0.3",
+        "Website": "https://dyber.org"
+    }
+}

@@ -1,5 +1,6 @@
 // Copyright (C) 2026 Dyber, Inc. — GPL-2.0
 
+use crate::access::Access;
 use crate::aggregation::AggregatedMetrics;
 use anyhow::Result;
 use http_body_util::Full;
@@ -17,30 +18,42 @@ use tracing::{error, info};
 /// Prometheus-compatible metrics server.
 pub struct MetricsServer {
     metrics: Arc<RwLock<AggregatedMetrics>>,
-    port: u16,
+    addr: SocketAddr,
+    access: Access,
 }
 
 impl MetricsServer {
-    pub fn new(metrics: Arc<RwLock<AggregatedMetrics>>, port: u16) -> Self {
-        Self { metrics, port }
+    pub fn new(metrics: Arc<RwLock<AggregatedMetrics>>, addr: SocketAddr, access: Access) -> Self {
+        Self {
+            metrics,
+            addr,
+            access,
+        }
     }
 
     pub async fn serve(&self) -> Result<()> {
-        let addr = SocketAddr::from(([0, 0, 0, 0], self.port));
-        let listener = TcpListener::bind(addr).await?;
-        info!(port = self.port, "Prometheus metrics server listening");
+        let listener = TcpListener::bind(self.addr).await?;
+        info!(addr = %self.addr, "Prometheus metrics server listening");
 
         let metrics = Arc::clone(&self.metrics);
 
         loop {
-            let (stream, _) = listener.accept().await?;
+            let (stream, peer) = listener.accept().await?;
             let io = TokioIo::new(stream);
             let metrics = Arc::clone(&metrics);
+            let access = self.access.clone();
 
             tokio::spawn(async move {
                 let service = service_fn(move |req: Request<hyper::body::Incoming>| {
                     let metrics = Arc::clone(&metrics);
-                    async move { handle_request(req, metrics).await }
+                    let allowed = access.allows(
+                        peer,
+                        req.headers()
+                            .get(hyper::header::AUTHORIZATION)
+                            .and_then(|v| v.to_str().ok()),
+                        req.uri().query(),
+                    );
+                    async move { handle_request(req, metrics, allowed).await }
                 });
 
                 if let Err(err) = http1::Builder::new().serve_connection(io, service).await {
@@ -54,7 +67,19 @@ impl MetricsServer {
 async fn handle_request(
     req: Request<hyper::body::Incoming>,
     metrics: Arc<RwLock<AggregatedMetrics>>,
+    allowed: bool,
 ) -> Result<Response<Full<Bytes>>, hyper::Error> {
+    // /health says only that zerneld is up, and answers everyone who can
+    // reach it. The figures need the token from another machine.
+    if !allowed && req.uri().path() != "/health" {
+        return Ok(Response::builder()
+            .status(StatusCode::UNAUTHORIZED)
+            .header("WWW-Authenticate", "Bearer")
+            .body(Full::new(Bytes::from(
+                "a token is needed from another machine\n",
+            )))
+            .expect("valid response builder"));
+    }
     match req.uri().path() {
         "/metrics" => {
             let m = metrics.read().await;

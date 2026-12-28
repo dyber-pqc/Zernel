@@ -1,0 +1,23 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Email": "engineering@dyber.org",
+                "Name": "Dyber, Inc."
+            }
+        ],
+        "Category": "Windows and Tasks",
+        "Description": "Window buttons for the Zernel taskbar, with titles shown as Program: Document",
+        "EnabledByDefault": true,
+        "Icon": "preferences-system-windows",
+        "Id": "org.dyber.zernel.tasks",
+        "License": "GPL-2.0+",
+        "Name": "Zernel Window Bar",
+        "Website": "https://dyber.org"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-Provides": [
+        "org.kde.plasma.multitasking"
+    ]
+}
