@@ -520,10 +520,19 @@ fn probe(python: &Path) -> Result<ProbeAnswer> {
         .context("the answer of the interpreter was not understood")
 }
 
+/// How many times pip may pick a broken download up where it stopped. The
+/// CUDA builds of PyTorch are larger than 500 MB, and a slow or busy line
+/// used to cost the whole download each time it broke.
+const RESUME_RETRIES: &str = "5";
+
 fn pip(python: &Path, args: &[&str]) -> Result<()> {
+    let mut args = args.to_vec();
+    if args.first() == Some(&"install") && pip_can_resume(python) {
+        args.splice(1..1, ["--resume-retries", RESUME_RETRIES]);
+    }
     let status = Command::new(python)
         .args(["-m", "pip", "--disable-pip-version-check", "--no-input"])
-        .args(args)
+        .args(&args)
         .status()
         .with_context(|| format!("could not start {}", python.display()))?;
     if !status.success() {
@@ -535,8 +544,81 @@ fn pip(python: &Path, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// True when the pip of `python` resumes broken downloads (pip 25.1 and
+/// later); an older pip refuses the option, so it is only given to one
+/// that knows it.
+fn pip_can_resume(python: &Path) -> bool {
+    Command::new(python)
+        .args(["-m", "pip", "--version"])
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| pip_version(&String::from_utf8_lossy(&o.stdout)))
+        .is_some_and(|version| version >= (25, 1))
+}
+
+/// The major and minor version in what `pip --version` prints:
+/// "pip 25.1.1 from /usr/lib/python3/dist-packages/pip (python 3.13)".
+fn pip_version(text: &str) -> Option<(u32, u32)> {
+    let mut parts = text
+        .strip_prefix("pip ")?
+        .split_whitespace()
+        .next()?
+        .split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().and_then(|m| m.parse().ok()).unwrap_or(0);
+    Some((major, minor))
+}
+
 /// The names of the distributions in a list of `pip install` arguments:
 /// without options, their values, and extras in square brackets.
+/// The options of `pip install` that take a value in the next argument.
+/// Every other option stands alone (--no-index, --upgrade, --pre, ...).
+const PIP_VALUED: &[&str] = &[
+    "-r",
+    "--requirement",
+    "-c",
+    "--constraint",
+    "-e",
+    "--editable",
+    "-i",
+    "--index-url",
+    "--extra-index-url",
+    "-f",
+    "--find-links",
+    "--trusted-host",
+    "-t",
+    "--target",
+    "--prefix",
+    "--root",
+    "--platform",
+    "--python-version",
+    "--implementation",
+    "--abi",
+    "--src",
+    "--upgrade-strategy",
+    "--progress-bar",
+    "--log",
+    "--proxy",
+    "--retries",
+    "--timeout",
+    "--exists-action",
+    "--cert",
+    "--client-cert",
+    "--cache-dir",
+    "--global-option",
+    "-C",
+    "--config-settings",
+    "--no-binary",
+    "--only-binary",
+    "--resume-retries",
+    "--report",
+    "--root-user-action",
+    "--python",
+    "--group",
+];
+
 fn distributions(args: &[&str]) -> Vec<String> {
     let mut names = Vec::new();
     let mut skip = false;
@@ -546,7 +628,7 @@ fn distributions(args: &[&str]) -> Vec<String> {
             continue;
         }
         if arg.starts_with('-') {
-            skip = !arg.contains('=');
+            skip = !arg.contains('=') && PIP_VALUED.contains(arg);
             continue;
         }
         let name = arg
@@ -614,7 +696,9 @@ fn install_packages(packages: &[String]) -> Result<()> {
     let mut args = vec!["install"];
     args.extend(packages.iter().map(String::as_str));
     pip(&target.python, &args)?;
-    println!("Installed: {}", packages.join(", "));
+    // Only what was installed, without pip's options and their values.
+    let names = distributions(&args[1..]);
+    println!("Installed: {}", names.join(", "));
     Ok(())
 }
 
@@ -1398,6 +1482,17 @@ mod tests {
             distributions(&["--extra-index-url=https://x", "cudf-cu12>=1"]),
             ["cudf-cu12"]
         );
+        assert_eq!(
+            distributions(&[
+                "--no-index",
+                "--find-links",
+                "/home/u/wheels",
+                "torch",
+                "-U",
+                "numpy"
+            ]),
+            ["torch", "numpy"]
+        );
     }
 
     #[test]
@@ -1492,5 +1587,18 @@ mod tests {
     fn nothing_answering_is_no_version() {
         // Port 9 (discard) is closed on a test machine.
         assert_eq!(server_version(9), None);
+    }
+
+    #[test]
+    fn the_pip_version_is_read_from_what_pip_prints() {
+        assert_eq!(
+            pip_version("pip 25.1.1 from /usr/lib/python3/dist-packages/pip (python 3.13)\n"),
+            Some((25, 1))
+        );
+        assert_eq!(pip_version("pip 24.0 from /x (python 3.12)"), Some((24, 0)));
+        assert_eq!(pip_version("pip 26 from /x"), Some((26, 0)));
+        assert_eq!(pip_version("something else"), None);
+        assert!(pip_version("pip 25.1.1 from /x").unwrap() >= (25, 1));
+        assert!(pip_version("pip 24.3.1 from /x").unwrap() < (25, 1));
     }
 }

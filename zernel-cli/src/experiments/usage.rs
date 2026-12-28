@@ -377,6 +377,19 @@ pub fn parse_gpus(csv: &str) -> Vec<GpuSample> {
         .collect()
 }
 
+/// GPU memory held by the processes of a run, or None when the driver
+/// lists none of them. In a container or under WSL the driver names
+/// processes by numbers this system does not use, or not at all: a run
+/// that keeps the GPU busy would otherwise be said to hold 0 MiB.
+fn run_gpu_memory(apps: &[(u32, f64)], pids: &[u32]) -> Option<f64> {
+    let held: Vec<f64> = apps
+        .iter()
+        .filter(|(pid, _)| pids.contains(pid))
+        .map(|(_, memory)| *memory)
+        .collect();
+    (!held.is_empty()).then(|| held.iter().fold(0.0, |sum, memory| sum + memory))
+}
+
 /// What `nvidia-smi --query-compute-apps=pid,used_memory
 /// --format=csv,noheader,nounits` printed: the programs computing on a
 /// GPU, each with the GPU memory it holds.
@@ -475,13 +488,8 @@ impl Sampler {
                         if let Some(apps) =
                             ask_nvidia(&program, "--query-compute-apps=pid,used_memory").await
                         {
-                            sample.gpu_mem_run_mib = Some(
-                                parse_apps(&apps)
-                                    .iter()
-                                    .filter(|(pid, _)| found.pids.contains(pid))
-                                    .map(|(_, memory)| memory)
-                                    .sum(),
-                            );
+                            sample.gpu_mem_run_mib =
+                                run_gpu_memory(&parse_apps(&apps), &found.pids);
                         }
                     }
                 }
@@ -723,6 +731,17 @@ mod tests {
             parse_apps("4242, 9800\n4300, [N/A]\n77, 512\n"),
             [(4242, 9800.0), (77, 512.0)]
         );
+    }
+
+    #[test]
+    fn gpu_memory_of_a_run_is_unknown_when_none_of_its_processes_is_listed() {
+        let apps = [(4242, 9800.0), (77, 512.0)];
+        assert_eq!(run_gpu_memory(&apps, &[4242, 4243]), Some(9800.0));
+        assert_eq!(run_gpu_memory(&apps, &[4242, 77]), Some(10312.0));
+        // In a container the driver names processes the run cannot see:
+        // that is not "0 MiB" (it used to print as "-0 MiB").
+        assert_eq!(run_gpu_memory(&apps, &[12]), None);
+        assert_eq!(run_gpu_memory(&[], &[12]), None);
     }
 
     fn sample(t: f64, cpu: Option<f64>, rss: Option<f64>, gpus: &[(f64, f64)]) -> Sample {
