@@ -89,8 +89,8 @@ checkpoint), your tags and a note of your own.
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/ml-studio-runs-table.png" alt="The runs table"><br><sub><b>Runs table.</b> Every run side by side, to order by any result or setting, filter by name, tag, note, state or setting, and pick the columns.</sub></td>
-<td width="50%"><img src="docs/images/ml-studio-compare.png" alt="Two runs compared"><br><sub><b>Compare.</b> Tick two runs: their metrics on the same charts, and how each last value changed from one to the other.</sub></td>
+<td width="50%" valign="top"><img src="docs/images/ml-studio-runs-table.png" alt="The runs table"><br><sub><b>Runs table.</b> Every run side by side, to order by any result or setting, filter by name, tag, note, state or setting, and pick the columns.</sub></td>
+<td width="50%" valign="top"><img src="docs/images/ml-studio-compare.png" alt="Two runs compared"><br><sub><b>Compare.</b> Tick two runs: their metrics on the same charts, and how each last value changed from one to the other.</sub></td>
 </tr>
 </table>
 
@@ -98,8 +98,8 @@ checkpoint), your tags and a note of your own.
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/ml-studio-dataset.png" alt="The summary of a CSV file"><br><sub><b>Summary.</b> Format, rows, columns, size and copies of rows; for each column its kind, what is missing and its range; how often each value of a column with few values appears; and what is worth a look, such as a column that is mostly empty.</sub></td>
-<td width="50%"><img src="docs/images/ml-studio-dataset-rows.png" alt="The rows of a CSV file"><br><sub><b>Rows.</b> The rows as they are in the file, 100 at a time, with a way to go to any row.</sub></td>
+<td width="50%" valign="top"><img src="docs/images/ml-studio-dataset.png" alt="The summary of a CSV file"><br><sub><b>Summary.</b> Format, rows, columns, size and copies of rows; for each column its kind, what is missing and its range; how often each value of a column with few values appears; and what is worth a look, such as a column that is mostly empty.</sub></td>
+<td width="50%" valign="top"><img src="docs/images/ml-studio-dataset-rows.png" alt="The rows of a CSV file"><br><sub><b>Rows.</b> The rows as they are in the file, 100 at a time, with a way to go to any row.</sub></td>
 </tr>
 </table>
 
@@ -137,8 +137,8 @@ Protocol server on standard input and output.
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/ml-studio-model.png" alt="The page of a saved model with its ML-DSA signature checked"><br><sub><b>A saved model.</b> Checked when the page opens: signed and unchanged, or which file changed. Below: the key, ML-DSA-65, and where the model came from as the signer states it.</sub></td>
-<td width="50%"><img src="docs/images/ml-studio-ml-tools.png" alt="The ML Tools page"><br><sub><b>ML Tools.</b> An Install button for each tool <code>zernel install</code> knows, the build for this machine (CPU or CUDA) chosen by what it reports.</sub></td>
+<td width="50%" valign="top"><img src="docs/images/ml-studio-model.png" alt="The page of a saved model with its ML-DSA signature checked"><br><sub><b>A saved model.</b> Checked when the page opens: signed and unchanged, or which file changed. Below: the key, ML-DSA-65, and where the model came from as the signer states it.</sub></td>
+<td width="50%" valign="top"><img src="docs/images/ml-studio-ml-tools.png" alt="The ML Tools page"><br><sub><b>ML Tools.</b> An Install button for each tool <code>zernel install</code> knows, the build for this machine (CPU or CUDA) chosen by what it reports.</sub></td>
 </tr>
 </table>
 
@@ -284,12 +284,12 @@ It is laid out like a server management console:
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/readiness-findings.png" alt="All findings"><br><sub><b>All Findings.</b> Each finding with its state, its area, what is at stake (secrecy of traffic, integrity of files, proof of identity) and whether a fix exists or it waits on other software.</sub></td>
-<td width="50%"><img src="docs/images/readiness-finding-and-fix.png" alt="A finding with what was measured and its fix"><br><sub><b>A finding.</b> What was measured, as the program itself reports it (here the key exchanges <code>ssh -G</code> lists), what to do, and the fix, with the same command for a terminal.</sub></td>
+<td width="50%" valign="top"><img src="docs/images/readiness-findings.png" alt="All findings"><br><sub><b>All Findings.</b> Each finding with its state, its area, what is at stake (secrecy of traffic, integrity of files, proof of identity) and whether a fix exists or it waits on other software.</sub></td>
+<td width="50%" valign="top"><img src="docs/images/readiness-finding-and-fix.png" alt="A finding with what was measured and its fix"><br><sub><b>A finding.</b> What was measured, as the program itself reports it (here the key exchanges <code>ssh -G</code> lists), what to do, and the fix, with the same command for a terminal.</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/images/readiness-confirm-fix.png" alt="The confirmation before a fix"><br><sub><b>Before a fix.</b> What it changes, what may stop working and how to take it out again, before anything happens. Then an administrator's password is asked for.</sub></td>
-<td width="50%"><img src="docs/images/readiness-changes.png" alt="The Changes page"><br><sub><b>Changes.</b> The fix and who asked for it, and the score of each scan: signing a model and the SSH client fix took this machine from 33 to 53.</sub></td>
+<td width="50%" valign="top"><img src="docs/images/readiness-confirm-fix.png" alt="The confirmation before a fix"><br><sub><b>Before a fix.</b> What it changes, what may stop working and how to take it out again, before anything happens. Then an administrator's password is asked for.</sub></td>
+<td width="50%" valign="top"><img src="docs/images/readiness-changes.png" alt="The Changes page"><br><sub><b>Changes.</b> The fix and who asked for it, and the score of each scan: signing a model and the SSH client fix took this machine from 33 to 53.</sub></td>
 </tr>
 </table>
 
