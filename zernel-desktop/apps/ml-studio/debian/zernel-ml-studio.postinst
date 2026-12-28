@@ -5,8 +5,62 @@
 # machine (lib/warm-font-cache).
 set -e
 
+# VSCodium's own apt repository, so that the editor is updated as VSCodium
+# publishes it: written to /etc/apt/sources.list.d/vscodium.sources from
+# the copy in /usr/share/zernel-ml-studio, unless this machine already has
+# a source for it. On a Debian or Ubuntu system where VSCodium was set up
+# by its own instructions, that source is there already, often in a file
+# of the same name with VSCodium's key in another file. A second source
+# would make apt stop on every update ("Conflicting values set for option
+# Signed-By"), and a dpkg configuration file of the same name would be
+# asked about. So the file is not one of dpkg's, and a file that someone
+# else wrote is never touched. A later version replaces it only while it
+# is exactly as an earlier version wrote it.
+SOURCE=/etc/apt/sources.list.d/vscodium.sources
+TEMPLATE=/usr/share/zernel-ml-studio/vscodium.sources
+STATE=/var/lib/zernel-ml-studio/vscodium.sources.md5
+
+md5() {
+    md5sum < "$1" | cut -d' ' -f1
+}
+
+# Did this package write $SOURCE, and is it unchanged since? Versions up to
+# 0.1.0+20261117T052213Z shipped it as a configuration file of dpkg's,
+# which dpkg still lists, marked obsolete, with the checksum it had then.
+ours() {
+    current=$(md5 "$SOURCE")
+    [ "$current" = "$(cat "$STATE" 2> /dev/null)" ] && return 0
+    dpkg-query -W -f='${Conffiles}\n' zernel-ml-studio 2> /dev/null |
+        awk -v file="$SOURCE" -v sum="$current" '$1 == file && $2 == sum { found = 1 } END { exit !found }'
+}
+
+# Another apt source, in either format, that names VSCodium's repository.
+other_source() {
+    for file in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+        [ -f "$file" ] && [ "$file" != "$SOURCE" ] || continue
+        if grep -Eq '^[^#]*(download\.vscodium\.com|paulcarroty/vscodium-deb-rpm-repo)' "$file"; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+write_source() {
+    install -m 0644 "$TEMPLATE" "$SOURCE.zernel-new"
+    mv -f "$SOURCE.zernel-new" "$SOURCE"
+    mkdir -p "${STATE%/*}"
+    md5 "$SOURCE" > "$STATE"
+}
+
 case "$1" in
     configure)
+        if [ -e "$SOURCE" ]; then
+            if ours; then
+                write_source
+            fi
+        elif ! other_source; then
+            write_source
+        fi
         /usr/lib/zernel-ml-studio/name-editor || true
         # Not now: other packages of this installation may still bring
         # fonts. Asking through a trigger runs it once, at the end.

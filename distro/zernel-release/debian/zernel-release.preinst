@@ -7,8 +7,28 @@ set -e
 #
 # base-files is Essential, so the file is copied aside rather than renamed:
 # there is never a moment without an os-release.
+
+# One field of the base system's os-release, without quotes.
+field() {
+    sed -n "s/^$1=//p" /usr/lib/os-release 2> /dev/null | head -n 1 | tr -d "\"'"
+}
+
 if [ "$1" = install ] || [ "$1" = upgrade ]; then
     if ! dpkg-divert --list /usr/lib/os-release | grep -q 'by zernel-release$'; then
+        # This package makes a Debian 13 system into Zernel, and its
+        # os-release keeps VERSION_CODENAME=trixie for the software that
+        # reads it. Over any other system that would be a lie that breaks
+        # things (Ubuntu's tools, a newer Debian's upgrades), so it is
+        # refused before anything is changed.
+        base_id=$(field ID)
+        base_version=$(field VERSION_ID)
+        if [ "$base_id" != debian ] || [ "$base_version" != 13 ]; then
+            base_name=$(field PRETTY_NAME)
+            echo "zernel-release turns a Debian 13 system into Zernel: os-release, the login banners and the dpkg vendor." >&2
+            echo "This system is ${base_name:-not Debian 13}, so zernel-release is not installed and nothing was changed." >&2
+            echo "Zernel's tools do not need it: install zernel-cli and zernel-archive instead." >&2
+            exit 1
+        fi
         if [ -e /usr/lib/os-release ]; then
             cp -p /usr/lib/os-release /usr/lib/os-release.base-files
         fi

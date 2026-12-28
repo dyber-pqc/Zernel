@@ -47,7 +47,12 @@ if [ "$1" = configure ]; then
         adopt /etc/motd motd ""
     fi
 
-    # dpkg vendor: Zernel, derived from Debian (see /etc/dpkg/origins/zernel)
+    # dpkg vendor: Zernel, derived from Debian (see /etc/dpkg/origins/zernel).
+    # The vendor it replaces is remembered for postrm.
+    vendor=$(readlink /etc/dpkg/origins/default 2>/dev/null || true)
+    if [ -n "$vendor" ] && [ "$vendor" != zernel ]; then
+        printf '%s\n' "$vendor" > "$STATE/origins-default"
+    fi
     ln -sfn zernel /etc/dpkg/origins/default
 fi
 
